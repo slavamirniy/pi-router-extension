@@ -25,6 +25,8 @@ export function createProjectStore({root,registry,SessionManager,sessionDir}){
   create(value){const name=validateProjectName(value);mkdirSync(root,{recursive:true});for(let i=1;i<10000;i++){const cwd=join(root,name+(i===1?'':` (${i})`));try{mkdirSync(cwd);}catch(e){if(e.code==='EEXIST')continue;throw e;}return register(cwd);}throw new Error('Не удалось подобрать свободное имя папки.');},
   attach(value){const cwd=String(value??'').trim().replace(/^"(.*)"$/,'$1');if(!isAbsolute(cwd))throw new Error('Укажите полный путь к папке.');return register(cwd);},
   name(cwd){return list().find(p=>folderKey(p.cwd)===folderKey(cwd))?.name||basename(cwd)||cwd;},
+  // Запоминает, из какого шаблона создан проект (нужно для брифа и подписи в списке).
+  setTemplate(cwd,templateId){if(!isProject(cwd))return null;const actual=realpathSync(cwd);const all=list();const p=all.find(p=>folderKey(p.cwd)===folderKey(actual));if(!p)return null;const next={...p,template:String(templateId||''),templateAt:new Date().toISOString()};appendFileSync(registry,JSON.stringify(next)+'\n','utf8');return next;},
   createChat(cwd){if(!isProject(cwd))throw new Error('Сначала создайте или выберите проект.');const actual=realpathSync(cwd);if(!statSync(actual).isDirectory())throw new Error('Папка проекта недоступна.');const manager=SessionManager.create(actual,sessionDir);const file=manager.getSessionFile();if(!file)throw new Error('Не удалось создать разговор.');writeFileSync(file,JSON.stringify(manager.getHeader())+'\n',{encoding:'utf8',flag:'wx'});markOpened(actual);return file;},
  };
 }

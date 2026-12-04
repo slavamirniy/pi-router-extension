@@ -15,8 +15,11 @@ const dirnameOf=p=>{const parent=resolve(p,'..');return parent===p||!p?resolve(p
 import {publicMessage,publicMessages,mergeMessage,reconcileMessages,replaceMessages,toolView,updateTool} from './web-messages.mjs';
 import {finalChatTitle,fallbackChatTitle,isValidChatTitle} from './title.mjs';
 import {stripAttachments} from './web/attachments.js';
+import {isInsufficientFunds} from './web/billing-issue.js';
+import {publicTemplates,findTemplate,templatesSupported,templatesSource} from './templates.mjs';
+import {buildBuildPrompt,buildInterviewInput,parseBriefPlan,dropAskedQuestions,MAX_ROUNDS} from './brief.mjs';
 export {publicMessage,publicMessages} from './web-messages.mjs';
-export async function startWebServer({billing,projects,listSessions,readSession,makeRpc,makeHostRpc,getHostStatuses=()=>[],models=()=>[],hostSession=()=>undefined,voice,port=0,tabCloseGraceMs=8000,disconnectGraceMs=90000,onExit=()=>{},canExit=()=>true,getPreferredModel=()=>undefined,onModelSelected=()=>{},pickProjectFolder,generateTitle,pickChatFiles,sessionDirFor,dropDir,generateImage}){
+export async function startWebServer({billing,projects,listSessions,readSession,makeRpc,makeHostRpc,getHostStatuses=()=>[],models=()=>[],hostSession=()=>undefined,voice,port=0,tabCloseGraceMs=8000,disconnectGraceMs=90000,onExit=()=>{},canExit=()=>true,getPreferredModel=()=>undefined,onModelSelected=()=>{},pickProjectFolder,generateTitle,pickChatFiles,sessionDirFor,dropDir,generateImage,loadTemplates,createProjectFromTemplate,generateBrief}){
  const token=randomBytes(32).toString('hex'),cookie='pf_'+randomBytes(6).toString('hex'),clients=new Set();
  // A document has its own ID, including duplicated tabs and pages opened by reload.
  const tabs = new Map();
@@ -57,19 +60,42 @@ export async function startWebServer({billing,projects,listSessions,readSession,
   try { await close(); } finally { await onExit(); }
  }
  let confirmBrowser;
+ // Последний список шаблонов, полученный этим процессом. Держим его рядом,
+ // чтобы создание проекта по id работало и с серверным шаблоном, который
+ // ещё не попал в модульный кеш templates.mjs.
+ let knownTemplates=[];
+ async function templateList(){
+  const list=loadTemplates?await loadTemplates():publicTemplates();
+  knownTemplates=Array.isArray(list)?list:(Array.isArray(list?.templates)?list.templates:[]);
+  return knownTemplates;
+ }
+ function resolveTemplate(id){return id?(knownTemplates.find(item=>item.id===id)||findTemplate(id)):null;}
  const browserReady=new Promise(resolve=>{confirmBrowser=resolve;});
  let rpc,active,loading=false,navigating=false,disposed=false,allProjects=[],allSessions=[],generation=0,publishTimer,noticeTimer,voiceOwned=false,dropRoot,contextReplaced=false;
  const tokensText=value=>Number.isFinite(value)&&value>=0?Math.round(value).toLocaleString('ru-RU')+' токенов':'';
  const compactionNotice=result=>{if(!result)return 'История разговора сжата.';const before=tokensText(result.tokensBefore),after=tokensText(result.estimatedTokensAfter);if(before&&after)return `История разговора сжата: ${before} → ≈${after}.`;return before?`История разговора сжата: было ${before}.`:'История разговора сжата.';};
  const flashNotice=(text,timeout=10000)=>{state.notice=text;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{noticeTimer=undefined;if(state.notice===text){state.notice='';changed();}},timeout);noticeTimer.unref?.();};
- let state={active:null,messages:[],busy:false,loading:false,ready:false,error:null,notice:'',statuses:{},widgets:{},questions:[],queue:{steering:[],followUp:[]},voice:voice?.state||null,dictation:null,subagents:[],compacting:null,contextUsage:null};
+ let state={active:null,messages:[],busy:false,loading:false,ready:false,error:null,notice:'',statuses:{},widgets:{},questions:[],queue:{steering:[],followUp:[]},voice:voice?.state||null,dictation:null,subagents:[],compacting:null,contextUsage:null,sessionFailed:false};
+ // Падение дочернего процесса pi и нулевой баланс требуют разных действий:
+ // первое лечится повторным открытием чата, второе — пополнением.
+ let billingIssue=false;
+ let briefRunning=false;
+ const noteBillingIssue=message=>{if(!isInsufficientFunds(message))return false;billingIssue=true;void billing?.refresh?.();return true;};
  const messageVersions=new Map();
  const currentVersionIndex=new Map();
  const titleRequests=new Set();
- const snapshot=()=>({...state,billing:billing?.snapshot(),statuses:{...state.statuses,...(active?.host?Object.fromEntries(getHostStatuses().map((s,i)=>['host-'+i,clean(s)])):{})},loading,active,messageVersions:active?Object.fromEntries([...messageVersions.entries()].filter(([key])=>key.startsWith(active.id+'-')).map(([key,versions])=>{const idx=currentVersionIndex.get(key)??versions.length-1;return[key,{versions,currentIndex:idx}];})):{}});
+ // Only the tail of a long chat travels over SSE: the rest is requested page by page when the
+ // user scrolls up. The full list stays here, so fork/version indexes keep working unchanged.
+ const MESSAGE_WINDOW=Math.max(10,Number(process.env.PI_FRIENDLY_MESSAGE_WINDOW)||40);
+ const windowed=messages=>{const list=messages||[],offset=Math.max(0,list.length-MESSAGE_WINDOW);return {messages:list.slice(offset),messagesOffset:offset,messagesTotal:list.length};};
+ const snapshot=()=>({...state,...windowed(state.messages),billing:billing?.snapshot(),billingIssue,statuses:{...state.statuses,...(active?.host?Object.fromEntries(getHostStatuses().map((s,i)=>['host-'+i,clean(s)])):{})},loading,active,messageVersions:active?Object.fromEntries([...messageVersions.entries()].filter(([key])=>key.startsWith(active.id+'-')).map(([key,versions])=>{const idx=currentVersionIndex.get(key)??versions.length-1;return[key,{versions,currentIndex:idx}];})):{}});
  const broadcast=()=>{clearTimeout(publishTimer);publishTimer=undefined;const data='data: '+JSON.stringify(snapshot())+'\n\n';for(const client of clients){if(client.writableLength>2*1024*1024){client.destroy();clients.delete(client);}else client.write(data);}};
  const changed=()=>{if(!publishTimer)publishTimer=setTimeout(broadcast,35);};
- const unsubBilling=billing?.subscribe(()=>changed());
+ const unsubBilling=billing?.subscribe(()=>{
+  // Баланс пополнен: подсказка о нехватке средств больше не нужна.
+  if(billingIssue&&billing?.snapshot?.()?.access==='ready')billingIssue=false;
+  changed();
+ });
  const unsub=voice?.subscribe?.(event=>{if(event.type==='state'){state.voice=event.state;if(['ready','error'].includes(event.state.phase))voiceOwned=false;changed();}if(event.type==='text'&&event.context?.web){state.dictation={id:randomBytes(8).toString('hex'),text:event.text,chat:event.context.chat};voiceOwned=false;changed();}if(event.type==='error'&&voiceOwned){state.error=event.message;voiceOwned=false;changed();}});
  async function catalog(){
   allProjects=projects.list();
@@ -88,7 +114,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
      chats.unshift({id:activeId,name:active.name||'Новый чат',modified:new Date().toISOString(),count:state.messages.filter(m=>['user','assistant'].includes(m.role)).length,parent:active.parent||null,terminal:false,pendingFile:true});
     }
    }
-   return {id:projectKey,name:p.name,folder:p.cwd,chats};
+   return {id:projectKey,name:p.name,folder:p.cwd,template:p.template||null,chats};
   });
  }
  function projectSessionDir(project){
@@ -198,7 +224,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
  const ensureIdle=()=>{if(loading||navigating||state.busy||voiceOwned||!canExit())throw new Error('Сначала завершите запись или остановите ответ.');};
  function eventHandler(event,epoch){
   if(epoch!==generation||disposed)return;
-  if(event.type==='agent_start'){state.busy=true;state.error=null;state.routerProgress=null;}
+  if(event.type==='agent_start'){state.busy=true;state.error=null;state.routerProgress=null;state.sessionFailed=false;billingIssue=false;}
   if(event.type==='compaction_start'){
    state.compacting={reason:event.reason||'threshold',startedAt:Date.now()};
    state.notice=event.reason==='overflow'?'Контекст переполнился — сжимаю историю разговора…':event.reason==='manual'?'Сжимаю историю разговора…':'Контекст заполнен — сжимаю историю разговора…';
@@ -221,10 +247,9 @@ export async function startWebServer({billing,projects,listSessions,readSession,
   }
   if(event.type==='friendly_router_progress'){state.routerProgress=event.progress||null;}
   if(event.type==='friendly_subagents'&&Array.isArray(event.subagents))state.subagents=event.subagents.slice(0,24);
-  if(event.type==='process_error')state.subagents=(state.subagents||[]).map(item=>item.status==='running'?{...item,status:'stopped',current:'',finishedAt:Date.now()}:item);
   if(event.type==='agent_end'){
    const replace=contextReplaced;contextReplaced=false;
-   rpc?.request('get_messages').then(data=>{if(epoch===generation){const next=publicMessages(data?.messages||[]);state.messages=replace?replaceMessages(state.messages,next):reconcileMessages(state.messages,next);changed();}}).catch(()=>{});
+   readMessages().then(messages=>{if(epoch===generation&&messages){const next=publicMessages(messages);state.messages=replace?replaceMessages(state.messages,next):reconcileMessages(state.messages,next);changed();}}).catch(()=>{});
    void refreshContextUsage();
   }
   if(event.type==='queue_update')state.queue={steering:Array.isArray(event.steering)?event.steering:[],followUp:Array.isArray(event.followUp)?event.followUp:[]};
@@ -245,10 +270,10 @@ export async function startWebServer({billing,projects,listSessions,readSession,
    if(!found){let m=state.messages.findLast(m=>m.role==='assistant');if(!m){m=publicMessage({role:'assistant'});state.messages.push(m);}m.tools.push(updateTool(toolView({id:event.toolCallId,name:event.toolName,arguments:event.args}),event));}
   }
   if(event.type==='auto_retry_start'){state.busy=true;state.notice='';}
-  if(event.type==='auto_retry_end'){state.notice='';if(!event.success){state.busy=false;state.error=event.finalError||'Не удалось восстановить подключение.';}}
+  if(event.type==='auto_retry_end'){state.notice='';if(!event.success){state.busy=false;state.error=event.finalError||'Не удалось восстановить подключение.';noteBillingIssue(state.error);}}
   if(event.type==='agent_settled'){state.busy=false;const last=state.messages.findLast(m=>m.role==='assistant');state.error=last?.error||null;state.pendingError=null;state.notice='';}
   if(event.type==='agent_end')for(const m of state.messages)if(m.status==='streaming')m.status='done';
-  if(event.type==='process_error'){state.busy=false;state.compacting=null;state.error=event.message;for(const m of state.messages){if(m.status==='streaming')m.status='stopped';for(const t of m.tools)if(t.status==='running')t.status='stopped';}}
+  if(event.type==='process_error'){state.busy=false;state.compacting=null;state.error=event.message;state.sessionFailed=true;noteBillingIssue(event.message);for(const m of state.messages){if(m.status==='streaming')m.status='stopped';for(const t of m.tools)if(t.status==='running')t.status='stopped';}}
   if(event.type==='extension_ui_request'){
    if(['select','confirm','input','editor'].includes(event.method)){state.questions.push({...event,expires:event.timeout?Date.now()+event.timeout:null});}
    if(event.method==='notify'){if(event.notifyType==='error'){if(state.busy)state.pendingError=clean(event.message);else state.error=clean(event.message);}else if(!state.busy)state.notice=clean(event.message);}
@@ -269,10 +294,29 @@ export async function startWebServer({billing,projects,listSessions,readSession,
  async function reloadContextMessages(){
   if(!rpc)return;
   try{
-   const data=await rpc.request('get_messages',{},20000);
-   state.messages=replaceMessages(state.messages,publicMessages(data?.messages||[]));
+   const messages=await readMessages();
+   if(!messages)return;
+   state.messages=replaceMessages(state.messages,publicMessages(messages));
    changed();
   }catch{}
+ }
+ // pi serializes the whole history into one RPC frame. For a long chat that frame is tens of
+ // megabytes: a 38 MB chat needed ~20 s over RPC against ~0.8 s from the session file, and
+ // such frames used to kill the connection. Big sessions are therefore read from disk.
+ const LARGE_SESSION_BYTES=4*1024*1024;
+ async function readMessages(target=rpc){
+  const path=active?.file||active?.path;
+  if(path){
+   let size=0;try{size=(await stat(path)).size;}catch{}
+   if(size>LARGE_SESSION_BYTES){try{return readSession(path)||[];}catch{}}
+  }
+  if(!target)return path?[]:null;
+  try{return (await target.request('get_messages',{},20000))?.messages||[];}
+  catch(error){
+   // An oversized or rejected frame must not hide the chat: the session file still has it.
+   if(path){try{return readSession(path)||[];}catch{}}
+   throw error;
+  }
  }
  async function openSession(session,{notify=true,waitForReady=false}={}){
   loading=true;state.error=null;if(notify)changed();const epoch=++generation;
@@ -283,8 +327,9 @@ export async function startWebServer({billing,projects,listSessions,readSession,
    const previousRpc=rpc;rpc=undefined;if(previousRpc)void previousRpc.dispose();
    const p=allProjects.find(p=>folderKey(p.cwd)===folderKey(session.cwd));if(!p||!projects.isProject(p.cwd))throw new Error('Выберите существующий проект.');
    projects.markOpened?.(p.cwd);
-   active={id:key(session.path),sessionId:session.id,projectId:key(folderKey(p.cwd)),projectName:p.name,name:session.name||(session.firstMessage&&session.firstMessage!=='(no messages)'?session.firstMessage.slice(0,80):'Новый чат'),host:session.path===hostSession(),readOnly:session.path===hostSession()&&!makeHostRpc,named:Boolean(session.name),ready:false};
-   state={...state,routerProgress:null,messages:publicMessages(readSession(session.path)),busy:false,error:null,notice:'',questions:[],queue:{steering:[],followUp:[]},statuses:{},widgets:{},ready:false,subagents:[],compacting:null,contextUsage:null};
+   active={id:key(session.path),sessionId:session.id,path:session.path,projectId:key(folderKey(p.cwd)),projectName:p.name,name:session.name||(session.firstMessage&&session.firstMessage!=='(no messages)'?session.firstMessage.slice(0,80):'Новый чат'),host:session.path===hostSession(),readOnly:session.path===hostSession()&&!makeHostRpc,named:Boolean(session.name),ready:false};
+   state={...state,routerProgress:null,messages:publicMessages(readSession(session.path)),busy:false,error:null,notice:'',questions:[],queue:{steering:[],followUp:[]},statuses:{},widgets:{},ready:false,subagents:[],compacting:null,contextUsage:null,sessionFailed:false};
+   billingIssue=false;
    loading=false;
    if(active.readOnly){
     active={...active,ready:true};state={...state,ready:true};
@@ -298,7 +343,10 @@ export async function startWebServer({billing,projects,listSessions,readSession,
      nextRpc=(session.path===hostSession()&&makeHostRpc?makeHostRpc:makeRpc)({cwd:p.cwd,path:session.path,onEvent:e=>eventHandler(e,epoch)});
      if(epoch!==generation){await nextRpc.dispose();settle(false);return;}
      rpc=nextRpc;
-     const [current,messages]=await Promise.all([nextRpc.request('get_state',{},20000),nextRpc.request('get_messages',{},20000)]);
+     // get_messages goes first: a huge history can reject pending RPC requests, so nothing
+     // else may be in flight while it is being read.
+     const messages=await readMessages(nextRpc);
+     const current=await nextRpc.request('get_state',{},20000);
      if(epoch!==generation){await nextRpc.dispose();settle(false);return;}
      active={...active,model:current?.model?{id:current.model.id,provider:current.model.provider,name:current.model.name}:null,file:current?.sessionFile||session.path,sessionId:current?.sessionId||active.sessionId};
      state={...state,busy:Boolean(current?.isStreaming),queue:{steering:[],followUp:[]}};
@@ -308,7 +356,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
       if(epoch===generation)active={...active,model:{id:preferred.id,provider:preferred.provider,name:preferred.name}};
      }
      if(epoch!==generation){await nextRpc.dispose();settle(false);return;}
-     state={...state,messages:reconcileMessages(state.messages,publicMessages(messages?.messages||[])),ready:true,loading:false};
+     state={...state,messages:reconcileMessages(state.messages,publicMessages(messages||[])),ready:true,loading:false};
      active={...active,ready:true};
      if(notify){changed();broadcast();}
      void refreshContextUsage();
@@ -316,7 +364,8 @@ export async function startWebServer({billing,projects,listSessions,readSession,
     }catch(error){
      if(epoch===generation){
       if(rpc===nextRpc)rpc=undefined;
-      state={...state,ready:false,loading:false,error:error.message};
+      state={...state,ready:false,loading:false,error:error.message,sessionFailed:true};
+      noteBillingIssue(error.message);
       if(notify){changed();broadcast();}
      }
      try{await nextRpc?.dispose();}catch{}
@@ -366,8 +415,8 @@ export async function startWebServer({billing,projects,listSessions,readSession,
   try{await rpc.request('set_session_name',{name:label},10000);}catch{}
   const previousFile=active.file;
   active={...active,id:key(current.sessionFile),name:label,file:current.sessionFile,parent:previousFile?key(previousFile):null,host:false,readOnly:false,named:true};
-  const messages=await rpc.request('get_messages',{},20000);
-  state={...state,messages:publicMessages(messages?.messages||[]),busy:false,error:null,notice:'',questions:[],queue:{steering:[],followUp:[]},statuses:{},widgets:{},subagents:[]};
+  const messages=await readMessages();
+  state={...state,messages:publicMessages(messages||[]),busy:false,error:null,notice:'',questions:[],queue:{steering:[],followUp:[]},statuses:{},widgets:{},subagents:[]};
   await catalog();
   if(text){
    state.busy=true;changed();
@@ -412,6 +461,15 @@ export async function startWebServer({billing,projects,listSessions,readSession,
     if(req.method==='GET'&&url.pathname==='/api/offers'){if(!billing)throw Error('Пополнение не подключено.');reply(200,await billing.offers());return;}
     if(req.method==='GET'&&url.pathname==='/api/catalog'){reply(200,{projects:await catalog()});return;}
     if(req.method==='GET'&&url.pathname==='/api/models'){reply(200,{models:(await models()).map(m=>({id:m.id,name:m.name||m.id,provider:m.provider}))});return;}
+    if(req.method==='GET'&&url.pathname==='/api/templates'){
+     // Список шаблонов приходит с сервера-роутера и может занять время.
+     // Клиент обязан показать загрузку, а `source` говорит, откуда взялся
+     // список: server, cache (сохранённая копия) или builtin (встроенный).
+     const list=await templateList();
+     // supported=false — на сервере ещё нет раздела шаблонов: встроенный список
+     // тогда штатный, и клиент не предлагает «обновить» его из сети.
+     reply(200,{templates:list,source:loadTemplates?templatesSource():'builtin',supported:loadTemplates?templatesSupported()!==false:false});return;
+    }
     if(req.method==='GET'&&url.pathname==='/api/image'){
      if(!allProjects.length)await catalog();
      const project=allProjects.find(p=>key(folderKey(p.cwd))===url.searchParams.get('project'));
@@ -511,28 +569,112 @@ export async function startWebServer({billing,projects,listSessions,readSession,
     const data=await body(req),action=url.pathname.slice(5);
     if(action==='buy'){if(!billing)throw Error('Пополнение не подключено.');reply(200,await billing.buy(data));return;}
     if(action==='order'){if(!billing)throw Error('Пополнение не подключено.');reply(200,await billing.order(data.id));return;}
+    // Чат может пережить падение дочернего процесса pi. Вместо перезагрузки
+    // страницы пользователь одной кнопкой открывает ту же сессию заново.
+    if(action==='resume-session'){
+     if(!active)throw new Error('Сначала откройте чат в проекте.');
+     if(active.readOnly)throw new Error('Этот чат уже открыт в консоли pi.');
+     if(state.busy||loading||navigating)throw new Error('Сначала дождитесь завершения действия.');
+     if(!allProjects.length)await catalog();
+     const project=allProjects.find(p=>key(folderKey(p.cwd))===active.projectId);
+     if(!project)throw new Error('Проект не найден. Обновите список проектов.');
+     navigating=true;
+     try{
+      await openSession({path:active.path,cwd:project.cwd,name:active.name},{waitForReady:true});
+      if(!rpc||state.ready===false)throw new Error(state.error||'Не удалось восстановить чат.');
+      state.error=null;billingIssue=false;state.notice='Чат восстановлен.';
+      changed();broadcast();
+      reply(200,snapshot());
+     }finally{navigating=false;}
+     return;
+    }
     if(action==='attach-project'){ensureIdle();navigating=true;try{
    let path=data.path?resolve(String(data.path)):null;
    if(!path&&pickProjectFolder)path=await pickProjectFolder();
    if(!path){reply(200,{cancelled:true});return;}
    const p=projects.attach(path);projects.markOpened?.(p.cwd);reply(200,{project:key(folderKey(p.cwd)),projects:await catalog()});}finally{navigating=false;}return;}
     if(action==='open-project'){await catalog();const p=allProjects.find(p=>key(folderKey(p.cwd))===data.project);if(!p)throw new Error('Проект не найден.');projects.markOpened?.(p.cwd);reply(200,{ok:true});return;}
-    if(action==='create-project'){ensureIdle();navigating=true;try{const p=projects.create(data.name);await catalog();const path=projects.createChat(p.cwd);await openSession({path,cwd:p.cwd},{waitForReady:data.fast!==true});reply(200,snapshot());}finally{navigating=false;}return;}
+    if(action==='create-project'){
+     ensureIdle();navigating=true;
+     try{
+      // Шаблон задаёт имя проекта, бриф и стартовую задачу.
+      // Серверный шаблон может быть ещё не загружен в этот процесс:
+      // тогда подтягиваем список один раз и ищем по id повторно.
+      let template=resolveTemplate(data.template);
+      if(data.template&&!template&&loadTemplates){try{await templateList();}catch{}template=resolveTemplate(data.template);}
+      if(data.template&&!template)throw new Error('Шаблон не найден.');
+      const name=String(data.name||(template?template.name:'')).trim();
+      const p=projects.create(name);await catalog();const path=projects.createChat(p.cwd);
+      await openSession({path,cwd:p.cwd},{waitForReady:data.fast!==true});
+      // Чат из шаблона сразу называется по шаблону, а не по первой фразе задачи.
+      if(template&&active){
+       try{await rpc.request('set_session_name',{name:template.name},10000);}catch{}
+       if(active.id===key(path))active={...active,name:template.name,named:true};
+      }
+      const created=snapshot();
+      if(template){
+       // Промпт обратно в браузер не отправляем: он уже есть в ответе /api/templates,
+       // а шаблонный промпт бывает очень длинным.
+       created.template={id:template.id,name:template.name,lead:template.lead,interview:Boolean(template.interview),questions:(template.questions||[]).map(q=>({id:q.id,text:q.text,short:q.short,placeholder:q.placeholder||''}))};
+       created.projectId=key(folderKey(p.cwd));
+       if(createProjectFromTemplate)await createProjectFromTemplate({template,project:created.projectId,cwd:p.cwd,chat:created.active?.id});
+      }
+      reply(200,created);
+     }finally{navigating=false;}
+     return;
+    }
     if(action==='new-chat'){ensureIdle();navigating=true;try{await catalog();const p=allProjects.find(p=>key(folderKey(p.cwd))===data.project);if(!p)throw new Error('Сначала выберите проект.');const path=projects.createChat(p.cwd);await openSession({path,cwd:p.cwd},{waitForReady:data.fast!==true});reply(200,snapshot());}finally{navigating=false;}return;}
     if(action==='open'){ensureIdle();navigating=true;try{if(!allProjects.length||!allSessions.some(s=>key(s.path)===data.id))await catalog();const session=allSessions.find(s=>key(s.path)===data.id);if(!session)throw new Error('Разговор не найден. Обновите проекты.');await openSession(session,{waitForReady:data.fast!==true});reply(200,snapshot());}finally{navigating=false;}return;}
     if(action==='voice'){
      if(!voice)throw new Error('Голос ещё не готов. Откройте интерфейс из pi.');
      if(!active||data.chat!==active.id)throw new Error('Сначала откройте чат.');
-     if(voice.state.phase==='recording'&&voiceOwned)voice.toggle({web:true,chat:active.id});
-     else if(voice.state.phase==='ready'&&!loading){voiceOwned=true;voice.toggle({web:true,chat:active.id});}
-     else if(voice.state.phase==='error'){await voice.start();}else throw new Error('Для голосового ввода дождитесь загрузки модели или завершения записи.');
-     reply(200,{ok:true});return;
+     const phase=voice.state.phase;
+     // Идёт распознавание: останавливать нечего, отвечаем спокойно.
+     if(phase==='transcribing'){reply(200,{ok:true,busy:true});return;}
+     // Запись уже идёт — неважно, начал её браузер или консоль: любой клик
+     // по микрофону и команда stop её завершают.
+     if(phase==='starting'||phase==='recording'){
+      voice.toggle({web:true,chat:active.id});voiceOwned=false;changed();
+      reply(200,{ok:true,stopped:true});return;
+     }
+     if(phase==='ready'&&!loading){voiceOwned=true;voice.toggle({web:true,chat:active.id});reply(200,{ok:true});return;}
+     if(phase==='error'){await voice.start();reply(200,{ok:true});return;}
+     if(data.stop===true){reply(200,{ok:true,stopped:false});return;}
+     throw new Error('Дождитесь загрузки голосовой модели.');
     }
     if(action==='close'){ensureIdle();if(!canExit())throw new Error('Сначала остановите текущую работу.');navigating=true;reply(200,{ok:true});setTimeout(()=>void exitApplication().catch(error=>console.error('Pi shutdown:',error.message)),50);return;}
     if(action==='pick-attach'){
      if(!pickChatFiles)throw new Error('Выбор файлов доступен только в локальном интерфейсе.');
      const files=await pickChatFiles();
      reply(200,{files:Array.isArray(files)?files:[]});return;
+    }
+    if(action==='brief'){
+     // Вопросы брифа придумывает модель: описание пользователя плюс уже известные
+     // ответы. Один запрос за раз, иначе квота уходит на параллельные дубли.
+     if(!generateBrief)throw new Error('Подбор вопросов недоступен: нет модели.');
+     if(briefRunning)throw new Error('Вопросы уже подбираются.');
+     const description=String(data.description||'').trim();
+     const answers=Array.isArray(data.answers)?data.answers:[];
+     const asked=Array.isArray(data.asked)?data.asked.map(text=>String(text||'')).filter(Boolean).slice(0,200):[];
+     const round=Math.max(0,Math.min(MAX_ROUNDS-1,Number(data.round)||0));
+     if(!description&&!answers.length)throw new Error('Опишите задачу своими словами.');
+     briefRunning=true;
+     try{
+      const raw=await generateBrief(buildInterviewInput({description,answers,asked,round}));
+      const plan=parseBriefPlan(raw);
+      // Модель иногда возвращает во втором круге уже заданный вопрос.
+      // Отбрасываем такие, и если ничего не осталось — считаем опрос законченным.
+      const questions=dropAskedQuestions(plan.questions,asked);
+      const status=questions.length?plan.status:'ready';
+      reply(200,{...plan,status,questions:status==='ready'?[]:questions,round});
+     }finally{briefRunning=false;}
+     return;
+    }
+    if(action==='brief-prompt'){
+     // Готовый текст задачи: инструкция разработчику плюс описание и ответы.
+     const template=resolveTemplate(data.template);
+     reply(200,{text:buildBuildPrompt({prompt:template?.prompt||'',description:String(data.description||''),answers:Array.isArray(data.answers)?data.answers:[]})});
+     return;
     }
     if(action==='archived'||action==='restore-archived'||action==='delete-archived'){
      if(!allProjects.length)await catalog();
@@ -592,7 +734,12 @@ export async function startWebServer({billing,projects,listSessions,readSession,
      if(!allProjects.length||!allSessions.length)await catalog();
      const session=allSessions.find(s=>key(s.path)===data.chat);
      if(!session)throw new Error('Чат не найден. Обновите список.');
-     reply(200,{chat:key(session.path),messages:publicMessages(readSession(session.path))});return;
+     const all=active&&key(session.path)===active.id?state.messages:publicMessages(readSession(session.path));
+     if(data.before===undefined){reply(200,{chat:key(session.path),messages:all,offset:0,total:all.length});return;}
+     const limit=Math.min(200,Math.max(1,Number(data.limit)||MESSAGE_WINDOW));
+     const before=Math.min(all.length,Math.max(0,Number(data.before)||0));
+     const offset=Math.max(0,before-limit);
+     reply(200,{chat:key(session.path),messages:all.slice(offset,before),offset,total:all.length});return;
     }
     if(action==='delete-chat'||action==='archive-chat'){
      const session=allSessions.find(s=>key(s.path)===data.chat);
@@ -644,7 +791,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
       if(epoch===generation){
        if(queued){const pending=[...state.queue.followUp],index=pending.lastIndexOf(message);if(index>=0)pending.splice(index,1);state.queue={...state.queue,followUp:pending};}
        if(!queued)state.busy=false;
-       state.error=error.message;changed();
+       state.error=error.message;noteBillingIssue(error.message);changed();
       }
       throw error;
      }
@@ -717,8 +864,8 @@ export async function startWebServer({billing,projects,listSessions,readSession,
      state.compacting={reason:'manual',startedAt:Date.now()};state.notice='Сжимаю историю разговора…';state.error=null;changed();
      try{
       const result=await rpc.request('compact',{},300000);
-      const messages=await rpc.request('get_messages',{},20000);
-      state.messages=replaceMessages(state.messages,publicMessages(messages?.messages||[]));
+      const messages=await readMessages();
+      state.messages=replaceMessages(state.messages,publicMessages(messages||[]));
       state.compacting=null;flashNotice(compactionNotice(result),10000);changed();
       void refreshContextUsage();
       reply(200,{ok:true,notice:state.notice,result:result||null});
@@ -748,7 +895,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
     }
     reply(404,{error:'Неизвестное действие.'});return;
    }
-   const assets={'/chrome.js':['web/chrome.js','text/javascript'],'/work-path.js':['web/work-path.js','text/javascript'],'/work-path.css':['web/work-path.css','text/css'],'/ai-diy.png':['web/ai-diy.png','image/png'],'/sounds/done.mp3':['web/sounds/done.mp3','audio/mpeg'],'/':['web/index.html','text/html'],'/app.js':['web/app.js','text/javascript'],'/onboarding.js':['web/onboarding.js','text/javascript'],'/app.css':['web/app.css','text/css'],'/billing-ui.js':['web/billing-ui.js','text/javascript'],'/message-versions.js':['web/message-versions.js','text/javascript'],'/attachments.js':['web/attachments.js','text/javascript'],'/fonts/geist-cyrillic.woff2':['web/fonts/geist-cyrillic.woff2','font/woff2'],'/fonts/geist-latin.woff2':['web/fonts/geist-latin.woff2','font/woff2'],'/fonts/geist-mono-cyrillic.woff2':['web/fonts/geist-mono-cyrillic.woff2','font/woff2'],'/fonts/geist-mono-latin.woff2':['web/fonts/geist-mono-latin.woff2','font/woff2'],'/fonts/OFL-Geist.txt':['web/fonts/OFL-Geist.txt','text/plain'],'/fonts/OFL-Geist-Mono.txt':['web/fonts/OFL-Geist-Mono.txt','text/plain']},asset=assets[url.pathname];
+   const assets={'/chrome.js':['web/chrome.js','text/javascript'],'/work-path.js':['web/work-path.js','text/javascript'],'/work-path.css':['web/work-path.css','text/css'],'/ai-diy.png':['web/ai-diy.png','image/png'],'/sounds/done.mp3':['web/sounds/done.mp3','audio/mpeg'],'/':['web/index.html','text/html'],'/app.js':['web/app.js','text/javascript'],'/onboarding.js':['web/onboarding.js','text/javascript'],'/templates.js':['web/templates.js','text/javascript'],'/brief.js':['web/brief.js','text/javascript'],'/app.css':['web/app.css','text/css'],'/templates.css':['web/templates.css','text/css'],'/billing-ui.js':['web/billing-ui.js','text/javascript'],'/billing-issue.js':['web/billing-issue.js','text/javascript'],'/message-versions.js':['web/message-versions.js','text/javascript'],'/attachments.js':['web/attachments.js','text/javascript'],'/fonts/geist-cyrillic.woff2':['web/fonts/geist-cyrillic.woff2','font/woff2'],'/fonts/geist-latin.woff2':['web/fonts/geist-latin.woff2','font/woff2'],'/fonts/geist-mono-cyrillic.woff2':['web/fonts/geist-mono-cyrillic.woff2','font/woff2'],'/fonts/geist-mono-latin.woff2':['web/fonts/geist-mono-latin.woff2','font/woff2'],'/fonts/OFL-Geist.txt':['web/fonts/OFL-Geist.txt','text/plain'],'/fonts/OFL-Geist-Mono.txt':['web/fonts/OFL-Geist-Mono.txt','text/plain']},asset=assets[url.pathname];
    if(req.method!=='GET'||!asset){reply(404,{error:'Страница не найдена.'});return;}
    // A native reload reaches the local HTML endpoint before scripts and styles finish loading.
    if(url.pathname==='/' && req.headers['sec-fetch-dest']==='document' &&

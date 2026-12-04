@@ -7,6 +7,7 @@
   <link id="favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='24' fill='%238b98ab'/%3E%3Ccircle cx='32' cy='32' r='24' fill='none' stroke='rgba(0,0,0,.14)' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="/ai-diy.png">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/templates.css">
   <link rel="stylesheet" href="/work-path.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -355,24 +356,21 @@
       <div id="onboarding-start" class="onboarding-step">
         <div class="onboarding-mark" aria-hidden="true"><img src="/ai-diy.png" alt="" width="44" height="44"></div>
         <h1>С чего начнём?</h1>
+        <p id="onboarding-start-sub">Готовый шаблон спросит пару вопросов и сразу начнёт работу.</p>
         <div id="onboarding-loading" class="onboarding-loading" role="status">
           <span class="onboarding-loading-spinner" aria-hidden="true"></span>
-          <span>Загружаем проекты…</span>
+          <span>Загружаем шаблоны и проекты…</span>
         </div>
-        <div id="onboarding-projects" class="onboarding-projects" hidden>
-          <section id="onboarding-recent" class="onboarding-recent" hidden aria-label="Последние проекты">
-            <div id="onboarding-recent-list" class="onboarding-recent-list"></div>
-            <button type="button" id="onboarding-open-projects" class="onboarding-recent-all">
-              <span>Все проекты</span><span data-icon="arrow" aria-hidden="true"></span>
-            </button>
-          </section>
-          <div class="onboarding-actions onboarding-choices" hidden>
-            <button type="button" id="onboarding-new-project" class="onboarding-choice">
-              <span class="onboarding-choice-icon" data-icon="plus" aria-hidden="true"></span>
-              <strong>Создать проект</strong>
-              <small>Начать с нуля</small>
-            </button>
-          </div>
+
+        <div id="onboarding-templates" class="tpl-row" hidden aria-label="Шаблоны"></div>
+
+        <button type="button" id="onboarding-catalog-retry" class="button" hidden>Повторить загрузку проектов</button>
+        <div id="onboarding-projects" class="start-projects" hidden>
+          <div class="start-divider"><span class="start-label">Ваши проекты</span><i></i></div>
+          <div id="onboarding-recent-list" class="start-list"></div>
+          <button type="button" id="onboarding-open-projects" class="start-all">
+            <span id="onboarding-open-projects-label">Все проекты</span><span data-icon="arrow" aria-hidden="true"></span>
+          </button>
         </div>
       </div>
 
@@ -413,6 +411,63 @@
     </div>
   </div>
 
+  <div id="template-card" class="tpl-overlay" hidden>
+    <div class="tpl-card" role="dialog" aria-modal="true" aria-labelledby="tpl-card-name">
+      <span id="tpl-card-preview" class="tpl-preview"></span>
+      <div class="tpl-card-body">
+        <p class="tpl-card-eyebrow">Шаблон · <span id="tpl-card-count"></span></p>
+        <h2 id="tpl-card-name"></h2>
+        <p id="tpl-card-lead" class="tpl-card-lead"></p>
+        <p class="tpl-card-label" id="tpl-card-label">Что спрошу</p>
+        <ol id="tpl-card-questions" class="tpl-card-questions"></ol>
+      </div>
+      <div class="tpl-card-actions">
+        <button type="button" id="tpl-card-back" class="tpl-btn ghost">Назад</button>
+        <button type="button" id="tpl-card-start" class="tpl-btn primary">Начать</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="brief" class="brief-overlay" hidden>
+    <div class="brief-card" role="dialog" aria-modal="true" aria-label="Вопросы шаблона">
+      <div class="brief-head">
+        <span id="brief-step" class="brief-step"></span>
+        <span id="brief-title" class="brief-title"></span>
+      </div>
+      <div class="brief-progress" aria-hidden="true"><i id="brief-progress-bar"></i></div>
+      <h2 id="brief-question"></h2>
+      <label class="sr-only" for="brief-answer">Ответ</label>
+      <textarea id="brief-answer" rows="2" placeholder="Напишите ответ…"></textarea>
+      <div id="brief-error" class="onboarding-error" role="alert"></div>
+      <div class="brief-actions">
+        <button type="button" id="brief-back" class="tpl-btn ghost">Назад</button>
+        <button type="button" id="brief-next" class="tpl-btn primary">Дальше</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="interview" class="interview-overlay" hidden>
+    <div class="interview-card" role="dialog" aria-modal="true" aria-labelledby="interview-title">
+      <div class="interview-head">
+        <span id="interview-step" class="interview-step"></span>
+        <span id="interview-note" class="interview-note" hidden></span>
+      </div>
+      <h2 id="interview-title">Какая CRM вам нужна?</h2>
+      <p id="interview-sub" class="interview-sub"></p>
+      <div id="interview-body" class="interview-body"></div>
+      <p id="interview-error" class="interview-error" role="alert"></p>
+      <div class="interview-actions">
+        <button type="button" id="interview-skip" class="interview-skip" hidden>Начать без вопросов</button>
+        <span class="interview-gap"></span>
+        <button type="button" id="interview-back" class="tpl-btn ghost">Назад</button>
+        <button type="button" id="interview-next" class="tpl-btn primary">Дальше</button>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" id="recover-pi" class="button primary" hidden>
+    <span data-icon="refresh" aria-hidden="true"></span><span>Переподключить Pi</span>
+  </button>
   <div id="ui-hint" role="status" hidden></div>
   <div id="drop-overlay" class="drop-overlay" hidden>
     <div class="drop-card">

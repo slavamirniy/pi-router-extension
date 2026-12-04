@@ -6,22 +6,27 @@ import {pickProjectFolder,pickChatFiles} from './folder-picker.mjs';
 import {createModelPreference, installModelPreference} from './model-preference.mjs';
 import {createHostBridge} from './web-host.mjs';
 import {startWebServer} from './web-server.mjs';
-import {canAutoOpen,launchBrowser} from './browser-start.mjs';
+import {canAutoOpen,hideConsole,launchBrowser,wantsHiddenConsole} from './browser-start.mjs';
 import {createRpc} from './web-rpc.mjs';
 import {createTitleGenerator, createImageTitleGenerator, finalImageTitle} from './title.mjs';
 import {spawn} from 'node:child_process';
 import {readClipboardText} from './clipboard.mjs';
 import { createVoiceService } from './voice.mjs';
 import { copyToClipboard, CustomEditor, SessionManager, getAgentDir, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import * as piRuntime from "@earendil-works/pi-coding-agent";
 import { Input, Markdown, sliceByColumn, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createProjectStore } from "./projects.mjs";
+import { loadTemplates } from "./templates.mjs";
+import { createBriefGenerator } from "./brief.mjs";
 import { join } from "node:path";
 import { installFriendly } from "./friendly.mjs";
 import { installSubagents } from './subagents.mjs';
-import { DEFAULT_IMAGE_HISTORY_LIMIT, imageHistoryLimit, pruneOldImages } from './image-history.mjs';
-import { DEFAULT_TEXT_HEAD_CHARS, DEFAULT_TEXT_HISTORY_LIMIT, pruneOldToolTexts, textHeadChars, textHistoryLimit } from './text-history.mjs';
+import { DEFAULT_IMAGE_MAX_BASE64, DEFAULT_IMAGE_MAX_WIDTH, imagePressSettings } from './image-history.mjs';
+import { DEFAULT_TEXT_CAP_CHARS, textCapChars } from './text-history.mjs';
+import { DEFAULT_REASONING_KEEP_RECENT, reasoningKeepRecent, reasoningTrimEnabled } from './reasoning-history.mjs';
+import { createRequestShaper, requestSizeSettings, DEFAULT_REQUEST_BUDGET_CHARS, DEFAULT_REQUEST_TARGET_CHARS } from './request-shaping.mjs';
 export default function friendly(pi: ExtensionAPI) {
   let billingContext:any;
   const getConnection=async()=>{
@@ -45,16 +50,39 @@ export default function friendly(pi: ExtensionAPI) {
     }
   });
   let billingTimer:any;
-  let imageLimit=DEFAULT_IMAGE_HISTORY_LIMIT,textLimit=DEFAULT_TEXT_HISTORY_LIMIT,textHead=DEFAULT_TEXT_HEAD_CHARS;
+  let textCap=DEFAULT_TEXT_CAP_CHARS,reasoningKeep=DEFAULT_REASONING_KEEP_RECENT,reasoningTrim=false,imageMaxChars=DEFAULT_IMAGE_MAX_BASE64,imageMaxWidth=DEFAULT_IMAGE_MAX_WIDTH,requestBudget=DEFAULT_REQUEST_BUDGET_CHARS,requestTarget=DEFAULT_REQUEST_TARGET_CHARS;
   function refreshLimits(){
     let prefs={};try{prefs=JSON.parse(readFileSync(preferencePath,'utf8'));}catch{}
-    imageLimit=imageHistoryLimit(prefs);textLimit=textHistoryLimit(prefs);textHead=textHeadChars(prefs);
+    const images=imagePressSettings(prefs),size=requestSizeSettings(prefs);
+    textCap=textCapChars(prefs);reasoningKeep=reasoningKeepRecent(prefs);reasoningTrim=reasoningTrimEnabled(prefs);
+    imageMaxChars=images.maxChars;imageMaxWidth=images.maxWidth;requestBudget=size.budget;requestTarget=size.target;
   }
-  // Only the newest images and the newest long tool outputs travel with each request;
-  // old ones stay on disk and in the chat UI, but are shortened in the model context.
-  pi.on('context',(event:any,ctx:any)=>{
-    const images=pruneOldImages(event.messages,imageLimit);
-    const messages=pruneOldToolTexts(images,textLimit,textHead,ctx?.cwd||'');
+  // The model context is shaped once per message and then never rewritten: big images are
+  // re-encoded before their first send, so what the provider cached stays byte-identical. Only a
+  // rare cleanup, when a request grows past the budget, shortens output of finished turns, drops
+  // their reasoning and the oldest images. Reasoning itself travels as the provider sent it.
+  const shaper=createRequestShaper({
+    settings:()=>({textCap,reasoningKeep,reasoningTrim,imageMaxChars,imageMaxWidth,requestBudget,requestTarget}),
+    resize:async(bytes:any,mimeType:any,options:any)=>{
+      const resize=(piRuntime as any).resizeImage;
+      if(typeof resize!=='function')return null;
+      let timer:any;
+      try{
+        // A stuck encoder must not hold the whole request: fall back to the untouched image.
+        return await Promise.race([
+          resize(bytes,mimeType,options),
+          new Promise((resolve)=>{timer=setTimeout(()=>resolve(null),15000);timer.unref?.();}),
+        ]);
+      }catch{return null;}finally{clearTimeout(timer);}
+    },
+  });
+  // Сжатие контекста отдано самому pi: у него есть автосжатие с переносом
+  // summary и сохранением последних сообщений, и оно согласовано с /compact.
+  // Своя «стрижка» запроса (request-shaping) остаётся только как аварийный
+  // режим для очень больших вложений: включается переменной окружения.
+  const ownShaping=process.env.PI_FRIENDLY_CONTEXT_SHAPING==='1';
+  if(ownShaping)pi.on('context',async(event:any,ctx:any)=>{
+    const messages=await shaper.shape(event.messages,{cwd:ctx?.cwd||'',strictSignatures:ctx?.model?.api==='anthropic-messages'});
     return messages===event.messages?undefined:{messages};
   });
   pi.on('session_start',async(_event,ctx)=>{billingContext=ctx;refreshLimits();if(ctx.mode!=='tui')return;void billing.refresh();clearInterval(billingTimer);billingTimer=setInterval(()=>void billing.refresh(),30000);billingTimer.unref?.();});
@@ -104,7 +132,12 @@ export default function friendly(pi: ExtensionAPI) {
         pickProjectFolder,pickChatFiles,sessionDirFor:(cwd:string)=>SessionManager.create(cwd).getSessionDir(),generateImage:async(options:any)=>{const result=await runImageTool(options,options.cwd,await getConnection(),options.signal);await applyImageTitle(result,options.prompt,ctx,options.cwd);void billing.refresh();return result;},onExit:async()=>{try{if(!ctx.isIdle())await ctx.abort();}finally{ctx.shutdown();}},canExit:()=>ctx.isIdle(),getPreferredModel:()=>preferredModel(ctx),onModelSelected:(model:any)=>modelPreference.save(model),
         getHostStatuses,models:()=>ctx.modelRegistry.getAvailable(),hostSession:()=>ctx.sessionManager.getSessionFile(),voice,
         generateTitle:createTitleGenerator({complete:(model:any,context:any,options:any)=>ctx.modelRegistry.complete(model,context,options),resolveModel:()=>preferredModel(ctx)||ctx.model}),
-        makeRpc:(options: any)=>createRpc({...options,cli:join(getPackageDir(),'dist','bundle','cli.js'),model:preferredModel(ctx)||ctx.model})});
+        // Вопросы брифа подбирает та же модель, что и название чата: отдельный
+        // небольшой запрос, который не попадает в контекст разговора.
+        generateBrief:createBriefGenerator({complete:(model:any,context:any,options:any)=>ctx.modelRegistry.complete(model,context,options),resolveModel:()=>preferredModel(ctx)||ctx.model}),
+        makeRpc:(options: any)=>createRpc({...options,cli:join(getPackageDir(),'dist','bundle','cli.js'),model:preferredModel(ctx)||ctx.model}),
+        loadTemplates:()=>loadTemplates({getConnection,cacheFile:join(getAgentDir(),'templates-cache.json')}),
+        createProjectFromTemplate:async({template,cwd}:any)=>{projects.setTemplate(cwd,template.id);}});
       if(generation!==sessionGeneration){await started.close();return;}
       web=started;
     }
@@ -116,6 +149,10 @@ export default function friendly(pi: ExtensionAPI) {
       throw error;
     }
     if(generation!==sessionGeneration||server.closed)return;
+    // Браузер уже показывает чат: на Windows окно консоли убираем по умолчанию
+    // (PI_FRIENDLY_HIDE_CONSOLE=0 оставляет его). Скрываем только после успешного
+    // открытия: если браузер не открылся, терминал остаётся рабочим.
+    if(wantsHiddenConsole())void hideConsole().catch(()=>{});
     unlockTerminal??=ctx.ui.onTerminalInput?.((data:string)=>{if(!web||web.closed)return;if(data==='\r')void openWeb(ctx,voice,getHostStatuses).catch((error:any)=>ctx.ui.notify(error.message,'error'));return {consume:true};});
     ctx.ui.notify('Веб-интерфейс открыт в браузере. Оставьте pi запущенным.','info');
   };

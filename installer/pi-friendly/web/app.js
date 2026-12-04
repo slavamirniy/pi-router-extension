@@ -3,6 +3,8 @@ import { createVersionManager } from "./message-versions.js";
 import { splitAttachments, buildOutgoingText } from "./attachments.js";
 import { FAVICON_COLORS, windowStatus, windowTitle } from "./chrome.js";
 import { createOnboarding, voiceIsAvailable } from "./onboarding.js";
+import { createTemplateFlow } from "./templates.js";
+import { createInterviewFlow } from "./brief.js";
 import { partitionAssistantParts, shouldOpenWorkPath, workPathTitle } from "./work-path.js";
 
 const billingUI = createBillingUI();
@@ -55,6 +57,36 @@ const paths = {
     "M12 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6M6 21v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1M5.5 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18.5 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5",
   warning: "M12 3 2 21h20L12 3Zm0 6v5m0 4h.01",
 };
+
+/* Скелеты превью шаблонов: та же графика, что в макетах design/templates. */
+const templateThumbs = {
+  site: `<rect x="7" y="7" width="82" height="5" rx="2.5" class="f3"/><rect x="7" y="19" width="38" height="6" rx="3" class="f1"/><rect x="7" y="30" width="30" height="4" rx="2" class="f2"/><rect x="7" y="38" width="24" height="4" rx="2" class="f3"/><rect x="7" y="47" width="22" height="9" rx="3" class="f1"/><rect x="52" y="19" width="37" height="37" rx="4" class="f3"/><rect x="7" y="60" width="82" height="1" rx="0.5" class="f3"/>`,
+  shop: `<rect x="7" y="7" width="82" height="5" rx="2.5" class="f3"/><rect x="7" y="19" width="38" height="17" rx="3" class="f2"/><rect x="51" y="19" width="38" height="17" rx="3" class="f2"/><rect x="7" y="40" width="38" height="17" rx="3" class="f3"/><rect x="51" y="40" width="38" height="17" rx="3" class="f3"/>`,
+  bot: `<rect x="7" y="14" width="46" height="13" rx="6.5" class="f2"/><rect x="40" y="33" width="49" height="13" rx="6.5" class="f1"/><rect x="7" y="52" width="34" height="10" rx="5" class="f3"/>`,
+  game: `<rect x="16" y="20" width="9" height="9" rx="2" class="f1"/><rect x="25" y="20" width="9" height="9" rx="2" class="f1"/><rect x="34" y="20" width="9" height="9" rx="2" class="f1"/><rect x="43" y="20" width="9" height="9" rx="2" class="f1"/><rect x="43" y="29" width="9" height="9" rx="2" class="f1"/><rect x="52" y="29" width="9" height="9" rx="2" class="f2"/><circle cx="71" cy="33.5" r="3.5" class="f1"/><rect x="16" y="50" width="64" height="3" rx="1.5" class="f3"/>`,
+  board: `<rect x="7" y="7" width="82" height="5" rx="2.5" class="f3"/><rect x="7" y="19" width="24" height="36" rx="3" class="f3"/><rect x="35" y="19" width="24" height="36" rx="3" class="f2"/><rect x="63" y="19" width="24" height="36" rx="3" class="f3"/><rect x="11" y="42" width="16" height="9" rx="2" class="f2"/><rect x="39" y="30" width="16" height="21" rx="2" class="f1"/><rect x="67" y="48" width="16" height="3" rx="1.5" class="f3"/>`,
+  blank: `<rect x="1" y="1" width="94" height="62" rx="7" fill="none" stroke="currentColor" stroke-opacity="0.14" stroke-dasharray="4 4"/>`,
+};
+
+function templateThumb(kind) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 96 64");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = templateThumbs[kind] || templateThumbs.blank;
+  return svg;
+}
+
+/**
+ * Иконка кнопки меняется только когда действительно меняется.
+ * Пока идёт запись, состояние приходит несколько раз в секунду; если каждый раз
+ * пересобирать содержимое кнопки, клик по «квадратику» не срабатывает —
+ * нажатие и отпускание попадают в разные узлы.
+ */
+function setButtonIcon(button, name) {
+  if (!button || button.dataset.icon === name) return;
+  button.dataset.icon = name;
+  button.replaceChildren(icon(name));
+}
 
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -166,6 +198,12 @@ let searchValue = "";
 let searchOpen = false;
 let renderedSignature = "";
 let queueSignature = "";
+// The server sends only the tail of a long chat; these track which older pages are already on
+// screen so that a fresh snapshot never drops content the user has scrolled to.
+let messagesFloor = null;
+let messagesTotal = null;
+let loadingHistory = false;
+const HISTORY_PAGE = 40;
 let lastChat;
 let questionId;
 let dictationId;
@@ -256,6 +294,11 @@ function showError(text) {
   if ($("error-text").textContent !== (text || "")) $("error").open = false;
   $("error-text").textContent = text || "";
   $("error").hidden = !text;
+}
+
+/** Запись в любом незавершённом состоянии: её всегда можно остановить. */
+function voiceActive(phase = state.voice?.phase) {
+  return ["starting", "recording", "transcribing"].includes(phase);
 }
 
 function beginTask(label) {
@@ -528,6 +571,62 @@ function showOnboardingName(first = false) {
   showOnboardingStep("name");
 }
 
+/**
+ * Клик по плитке шаблона или по «Создать проект» на стартовом экране.
+ * Для шаблона сначала собираем ответы брифа, затем создаём проект и отправляем задачу.
+ */
+/**
+ * Создаёт проект по шаблону и отправляет задачу в его чат.
+ * Используется и статическим брифом, и брифом с вопросами от модели.
+ */
+async function startTemplateProject({ template, prompt }) {
+
+  // fast: проект и чат открываются сразу, готовность модели ждём отдельно.
+  const created = await api("create-project", { name: template.name, template: template.id, fast: true }, 90000);
+  applyState(created);
+  projectId = created.active?.projectId || created.projectId || null;
+  page = "chat";
+  renderRoute();
+  hideOnboarding();
+  void loadCatalog().catch(() => {});
+  const chat = created.active?.id;
+  if (prompt && chat && await waitForChatReady(chat) && canQueue()) {
+    sendMessage(prompt);
+  } else if (prompt && chat) {
+    if (state.active?.id === chat && !$('draft').value) {
+      $('draft').value = prompt;
+      autoGrow();
+      renderStatus();
+    }
+    if (!saved(chat)) store(chat, prompt);
+    showHint('Задача не отправлена. Подключите чат и отправьте сохранённый черновик.', true);
+  }
+}
+
+const interviewFlow = createInterviewFlow({
+  document,
+  el,
+  icon,
+  api,
+  onStart: (payload) => startTemplateProject(payload),
+  showHint,
+});
+
+const templateFlow = createTemplateFlow({
+  document,
+  el,
+  icon,
+  thumb: templateThumb,
+  api,
+  canRender: () => !booting && onboardingVisible(),
+  onStart: ({ kind }) => {
+    if (kind === "blank") showOnboardingName(false);
+  },
+  interview: interviewFlow,
+  onProjectCreated: (payload) => startTemplateProject(payload),
+  showHint,
+});
+
 function openOnboardingProject(project) {
   const chat = [...(project.chats || [])].sort((a, b) => Number(b.modified || 0) - Number(a.modified || 0))[0];
   hideOnboarding();
@@ -539,48 +638,72 @@ function openOnboardingProject(project) {
   }
 }
 
-function renderOnboardingRecent() {
-  const box = $("onboarding-recent");
+function chatCount(count) {
+  const n = Number(count) || 0;
+  const rest = n % 100;
+  if (rest >= 11 && rest <= 14) return `${n} чатов`;
+  const last = n % 10;
+  if (last === 1) return `${n} чат`;
+  if (last >= 2 && last <= 4) return `${n} чата`;
+  return `${n} чатов`;
+}
+
+/** «вчера», «3 дня назад», «2 августа» — понятная подпись вместо даты ISO. */
+function whenLabel(value) {
+  const time = Number(value) ? Number(value) : +new Date(value || 0);
+  if (!time || Number.isNaN(time)) return "";
+  const diff = Date.now() - time;
+  const day = 24 * 60 * 60 * 1000;
+  if (diff < 60 * 60 * 1000) return "только что";
+  if (diff < day) return "сегодня";
+  if (diff < 2 * day) return "вчера";
+  if (diff < 7 * day) return `${Math.floor(diff / day)} дня назад`;
+  return new Date(time).toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+}
+
+function projectMeta(project) {
+  const chats = project.chats || [];
+  const last = [...chats].sort((a, b) => Number(b.modified || 0) - Number(a.modified || 0))[0];
+  const when = whenLabel(last?.modified);
+  const parts = [chatCount(chats.length)];
+  if (when) parts.push(when);
+  return parts.join(" · ");
+}
+
+function renderOnboardingProjects() {
+  const box = $("onboarding-projects");
   const list = $("onboarding-recent-list");
   if (!box || !list) return;
-  const projects = catalog.slice(0, 4);
+  const projects = [...catalog].slice(0, 3);
   box.hidden = !projects.length;
   list.replaceChildren();
   for (const project of projects) {
-    const chat = [...(project.chats || [])].sort((a, b) => Number(b.modified || 0) - Number(a.modified || 0))[0];
-    const row = el("button", null, "onboarding-recent-row");
+    const row = el("button", null, "start-row");
     row.type = "button";
-    row.title = chat ? `${project.name} · ${chat.name || "Чат"}` : project.name;
-    row.append(icon("folder"));
-    const copy = el("span", null, "onboarding-recent-copy");
-    copy.append(el("strong", project.name));
-    row.append(copy);
+    const badge = el("span", null, "start-icon");
+    badge.append(icon("folder"));
+    const copy = el("span", null, "start-copy");
+    copy.append(el("strong", project.name), el("small", projectMeta(project)));
+    row.append(badge, copy, icon("chevron-right"));
     row.onclick = () => openOnboardingProject(project);
     list.append(row);
   }
+  const label = $("onboarding-open-projects-label");
+  if (label) label.textContent = catalog.length > projects.length ? `Все проекты (${catalog.length})` : "Все проекты";
 }
 
 function refreshOnboardingChoices() {
-  const loading = $("onboarding-loading");
-  const choices = document.querySelector(".onboarding-choices");
-  if (loading) loading.hidden = true;
-  if (!onboardingVisible()) return;
-  if ($("onboarding-start").hidden) return;
-  if (catalog.length) {
-    $("onboarding-projects").hidden = false;
-    choices.hidden = false;
-    choices.classList.add("single");
-    $("onboarding-new-project").hidden = false;
-    $("onboarding-new-project").disabled = false;
-    $("onboarding-new-project").classList.remove("primary");
-    renderOnboardingRecent();
-  } else {
+  if (!onboardingVisible() || $("onboarding-start").hidden) return;
+  $("onboarding-loading").hidden = !booting;
+  if (booting) {
+    $("onboarding-templates").hidden = true;
     $("onboarding-projects").hidden = true;
-    choices.hidden = true;
-    $("onboarding-recent").hidden = true;
-    $("onboarding-new-project").disabled = false;
-    showOnboardingName(true);
+    return;
   }
+  $("onboarding-catalog-retry").hidden = !catalogError;
+  // Шаблоны видны всегда: и на первом запуске, и когда проекты уже есть.
+  templateFlow.renderRow();
+  renderOnboardingProjects();
 }
 
 function showOnboarding() {
@@ -598,12 +721,9 @@ function showOnboarding() {
   $("onboarding-prompt-error").textContent = "";
   const loading = $("onboarding-loading");
   if (loading) loading.hidden = false;
-  const choices = document.querySelector(".onboarding-choices");
-  if (choices) choices.hidden = true;
   $("onboarding-projects").hidden = true;
-  $("onboarding-recent").hidden = true;
-  $("onboarding-new-project").disabled = true;
-  $("onboarding-new-project").classList.remove("primary");
+  const row = $("onboarding-templates");
+  if (row) row.hidden = true;
   $("onboarding-model").replaceChildren(el("span", "Модель"), icon("chevron-down"));
   $("onboarding-model").disabled = true;
   $("onboarding-mic").disabled = true;
@@ -611,6 +731,7 @@ function showOnboarding() {
   onboardingNode().classList.remove("closing");
   showOnboardingStep("start");
   renderOnboardingModel();
+  refreshOnboardingChoices();
 }
 
 function hideOnboarding() {
@@ -756,7 +877,7 @@ function renderOnboardingModel() {
     mic.hidden = !voiceIsAvailable(state.voice?.phase);
     const recording = state.voice?.phase === "recording";
     mic.disabled = !connected || !state.active || state.active.readOnly || state.voice?.phase === "transcribing";
-    mic.replaceChildren(icon(recording ? "stop" : "mic"));
+    setButtonIcon(mic, recording ? "stop" : "mic");
     mic.title = recording ? "Закончить запись" : "Наговорить";
     mic.setAttribute("aria-label", mic.title);
   }
@@ -773,7 +894,7 @@ function wireOnboarding() {
     hideOnboarding();
     navigate("projects");
   };
-  $("onboarding-new-project").onclick = () => showOnboardingName(false);
+  templateFlow.wire();
   $("onboarding-name-back").onclick = () => showOnboardingStep("start");
   $("onboarding-create").onclick = () => onboardingEnterProject($("onboarding-name-input").value, "");
   $("onboarding-name-input").onkeydown = (event) => {
@@ -794,8 +915,8 @@ function wireOnboarding() {
   $("onboarding-prompt-input").onkeydown = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (state.voice?.phase === "recording") {
-        run("Завершаю запись…", () => api("voice", { chat: state.active?.id }, 20000));
+      if (voiceActive()) {
+        stopVoice("onboarding");
         return;
       }
       if (!$("onboarding-send").disabled) sendOnboardingPrompt($("onboarding-prompt-input").value);
@@ -833,6 +954,7 @@ async function loadCatalog() {
     failure = error;
   } finally {
     catalogLoading = false;
+    refreshOnboardingChoices();
     renderProgress();
   }
   if (page === "projects" || page === "chats") {
@@ -847,16 +969,18 @@ async function loadCatalog() {
 function connectEvents() {
   clearTimeout(reconnectTimer);
   if (source) source.close();
-  source = new EventSource("/api/events?tab=" + tabId);
-  source.onopen = () => {
+  const stream = source = new EventSource("/api/events?tab=" + tabId);
+  stream.onopen = () => {
+    if (source !== stream) return;
+    clearTimeout(reconnectTimer);
     connected = true;
     reconnectAttempts = 0;
-    booting = false;
     renderConnection();
     renderProgress();
     renderStatus();
   };
-  source.onmessage = (event) => {
+  stream.onmessage = (event) => {
+    if (source !== stream) return;
     let next;
     try {
       next = JSON.parse(event.data);
@@ -865,23 +989,40 @@ function connectEvents() {
     }
     applyState(next);
   };
-  source.onerror = () => {
+  stream.onerror = () => {
+    if (source !== stream || allowUnload) return;
     connected = false;
     reconnectAttempts += 1;
     renderConnection();
     renderStatus();
-    if (reconnectAttempts >= 2) {
+    // EventSource retries by itself unless the server rejected the stream.
+    if (stream.readyState === EventSource.CLOSED) {
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connectEvents, 2500);
     }
   };
 }
 
+let billingIssueShown = false;
+
 function renderConnection() {
   const node = $("connection");
+  const broken = Boolean(state.active && state.sessionFailed);
+  const offline = !connected;
+  const button = $("recover-pi");
+  if (button) {
+    // Пока идёт первое подключение, кнопка не нужна: статус уже всё объясняет.
+    const show = !allowUnload && (offline ? !(booting && !reconnectAttempts) : broken || Boolean(state.billingIssue));
+    button.hidden = !show;
+    button.lastElementChild.textContent = state.billingIssue
+      ? "Пополнить баланс"
+      : broken
+        ? "Восстановить чат Pi"
+        : "Переподключить Pi";
+  }
   node.hidden = connected;
-  node.classList.toggle("offline", !connected);
-  node.classList.toggle("error", !connected && reconnectAttempts > 4);
+  node.classList.toggle("offline", offline);
+  node.classList.toggle("error", offline && reconnectAttempts > 4);
   if (connected) return;
   node.replaceChildren(
     el("span", null, "dot"),
@@ -893,6 +1034,10 @@ function renderConnection() {
         : "Подключение…",
     ),
   );
+}
+
+async function loadStartChoices() {
+  await Promise.allSettled([templateFlow.load(), loadCatalog()]);
 }
 
 async function boot() {
@@ -910,14 +1055,16 @@ async function boot() {
       history.replaceState(null, "", location.pathname);
     }
     connectEvents();
-    await loadCatalog();
+    await loadStartChoices();
   } catch (error) {
     catalogError = error.message;
+    catalogLoading = false;
     showHint(error.message, true);
     renderRoute();
   } finally {
     booting = false;
     endTask();
+    renderConnection();
   }
   refreshOnboardingChoices();
 }
@@ -925,6 +1072,52 @@ async function boot() {
 /* ============================== chrome ============================== */
 
 function wireChrome() {
+  interviewFlow.wire();
+  $("onboarding-catalog-retry").onclick = () => run("Загружаю проекты…", loadCatalog);
+  $("recover-pi").onclick = async () => {
+    if (state.billingIssue) {
+      $("billing-open").click();
+      return;
+    }
+    const button = $("recover-pi");
+    button.disabled = true;
+    try {
+      if (!connected) {
+        const token = location.hash.slice(1);
+        if (token) {
+          await api("auth", { token, tab: tabId }, 15000);
+          history.replaceState(history.state, "", location.pathname);
+        } else {
+          await api("billing", undefined, 5000);
+        }
+        connectEvents();
+        if (catalogError || templateFlow.failed || onboardingVisible()) {
+          booting = true;
+          refreshOnboardingChoices();
+          try { await loadStartChoices(); }
+          finally { booting = false; refreshOnboardingChoices(); }
+        }
+      } else if (state.sessionFailed && state.active) {
+        const restored = await api("resume-session", { chat: state.active.id }, 65000);
+        applyState(restored);
+        showHint("Чат восстановлен.");
+      }
+    } catch (error) {
+      showHint(error.message, true);
+    } finally {
+      button.disabled = false;
+      renderConnection();
+    }
+  };
+  $("messages").addEventListener(
+    "scroll",
+    () => {
+      const area = $("messages");
+      if (!area || area.scrollTop > 160) return;
+      void loadOlderMessages();
+    },
+    { passive: true },
+  );
   $("nav-projects").onclick = () => {
     if (page !== "chat" && state.active) returnToChat();
     else navigate("projects");
@@ -1221,8 +1414,7 @@ function wireChrome() {
   $("draft").onkeydown = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (state.voice?.phase === "recording")
-        run("Завершаю запись…", () => api("voice", { chat: state.active?.id }, 20000));
+      if (voiceActive()) stopVoice("chat");
       else if (state.busy) queueMessage($("draft").value);
       else $("composer").requestSubmit();
     }
@@ -1257,6 +1449,9 @@ function wireChrome() {
   });
   const toggleVoice = (target) => {
     voiceTarget = target;
+    // Запись уже идёт (или включается): повторный клик обязан её завершить,
+    // в том числе пока модель генерирует ответ.
+    if (voiceActive()) return stopVoice(target);
     if (target === "chat" && state.voice?.phase === "recording") onboarding.dictated();
     return run("Переключаю микрофон…", async () => {
       if (["installing", "downloading", "loading"].includes(state.voice?.phase)) {
@@ -1269,6 +1464,13 @@ function wireChrome() {
   };
   $("mic").onclick = () => toggleVoice("chat");
   $("panel-mic").onclick = () => toggleVoice("panel");
+  function stopVoice(target = voiceTarget) {
+    voiceTarget = target;
+    if (target === "chat") onboarding.dictated();
+    // stop:true — явная команда «заверши запись»: она не зависит от того,
+    // кто начал запись и какую фазу успел увидеть сервер.
+    return run("Завершаю запись…", () => api("voice", { chat: state.active?.id, stop: true }, 20000));
+  }
   const collapseRecent = (target) => {
     if (!recentProjectOpenId) return;
     if (target && $("recent-projects").contains(target)) return;
@@ -1458,6 +1660,8 @@ function openBranch(chat) {
   page = "chat";
   editingIndex = null;
   renderedSignature = "";
+  messagesFloor = null;
+  messagesTotal = null;
   state = {
     ...state,
     active: {
@@ -1473,6 +1677,7 @@ function openBranch(chat) {
     },
     loading: true,
     messages: [],
+    messagesOffset: 0,
     error: null,
   };
   $("draft").value = saved(chat.id);
@@ -1484,7 +1689,9 @@ function openBranch(chat) {
   api("history", { chat: chat.id }, 15000)
     .then((result) => {
       if (token !== openToken) return;
-      state = { ...state, loading: false, messages: result.messages || [], ready: false };
+      messagesFloor = null;
+      messagesTotal = null;
+      state = { ...state, loading: false, messages: result.messages || [], messagesOffset: 0, ready: false };
       renderChat();
     })
     .catch(() => {});
@@ -2794,6 +3001,59 @@ function renderMessages() {
       textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }
   }
+  // A window shorter than the viewport cannot be scrolled up, so older pages fill the gap.
+  if ((state.messagesOffset || 0) > 0 && area.scrollHeight <= area.clientHeight + 8) void loadOlderMessages();
+}
+
+async function loadOlderMessages() {
+  if (loadingHistory || page !== "chat") return;
+  const chat = state.active?.id;
+  const area = $("messages");
+  if (!chat || !area) return;
+  const before = Number.isFinite(state.messagesOffset) ? state.messagesOffset : 0;
+  if (before <= 0) return;
+  loadingHistory = true;
+  const heightBefore = area.scrollHeight;
+  try {
+    const result = await api("history", { chat, before, limit: HISTORY_PAGE }, 20000);
+    if (chat !== state.active?.id || page !== "chat") return;
+    const older = Array.isArray(result.messages) ? result.messages : [];
+    const start = Number.isFinite(result.offset) ? result.offset : Math.max(0, before - older.length);
+    const currentOffset = Number.isFinite(state.messagesOffset) ? state.messagesOffset : before;
+    const missing = older.slice(0, Math.max(0, currentOffset - start));
+    if (!missing.length) return;
+    if (messagesFloor != null && start >= messagesFloor) return;
+    state = { ...state, messages: missing.concat(state.messages), messagesOffset: start };
+    messagesFloor = start;
+    if (editingIndex != null) editingIndex += missing.length;
+    renderedSignature = "";
+    renderMessages();
+    const after = $("messages");
+    if (after) after.scrollTop += after.scrollHeight - heightBefore;
+  } catch {}
+  finally {
+    loadingHistory = false;
+  }
+}
+
+// Older pages stay in front of the newest window: a streaming snapshot must not drop them.
+function withLoadedHistory(next) {
+  const incoming = Array.isArray(next.messages) ? next.messages : null;
+  if (!incoming) return next;
+  const offset = Number.isFinite(next.messagesOffset) ? next.messagesOffset : 0;
+  const total = Number.isFinite(next.messagesTotal) ? next.messagesTotal : offset + incoming.length;
+  const previous = state.messages || [];
+  const previousOffset = Number.isFinite(state.messagesOffset) ? state.messagesOffset : 0;
+  const sameChat = Boolean(state.active?.id) && state.active.id === next.active?.id;
+  const shrunk = messagesTotal != null && total < messagesTotal;
+  messagesTotal = total;
+  if (!shrunk && sameChat && messagesFloor != null && messagesFloor < offset && previousOffset === messagesFloor) {
+    const keep = previous.slice(0, offset - messagesFloor);
+    if (keep.length === offset - messagesFloor)
+      return { ...next, messages: keep.concat(incoming), messagesOffset: messagesFloor, messagesTotal: total };
+  }
+  if (shrunk || !sameChat) messagesFloor = null;
+  return { ...next, messagesOffset: offset, messagesTotal: total };
 }
 
 function summaryCard(message, key) {
@@ -3687,6 +3947,7 @@ function runImageJob(job) {
       job.error = error.message;
       job.statusCode = error.status;
       job.code = error.code;
+      billingUI.failure(error.message);
       if (job.surface === "panel") showHint(error.message, true);
     })
     .finally(() => {
@@ -4136,6 +4397,23 @@ function clearQueue() {
 
 /* ============================== send / edit / fork ============================== */
 
+/**
+ * Ждёт, пока чат подключится к pi. После создания проекта ответ модели может быть
+ * не готов сразу, а отправлять задачу раньше нельзя — сообщение потеряется.
+ */
+function waitForChatReady(chat, timeout = 60000) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = () => {
+      if (state.active?.id !== chat || state.sessionFailed) return resolve(false);
+      if (state.ready === true && connected) return resolve(true);
+      if (Date.now() - started > timeout) return resolve(false);
+      setTimeout(tick, 120);
+    };
+    tick();
+  });
+}
+
 function sendMessage(text) {
   const visible = String(text || "").trim();
   const items = [...attachments];
@@ -4155,6 +4433,7 @@ function sendMessage(text) {
       showError("");
     })
     .catch((error) => {
+      billingUI.failure(error.message);
       onboarding.submitted(false);
       if (!$("draft").value) {
         $("draft").value = visible;
@@ -4266,9 +4545,11 @@ function forkMessage(index, text) {
   if (!state.active) return;
   if (!canSwitch()) return;
   const chat = state.active.id;
+  // Visible indexes are relative to the loaded window; the server counts from the chat start.
+  const absolute = (Number.isFinite(state.messagesOffset) ? state.messagesOffset : 0) + index;
   const label = text ? "Создаю чат и отправляю…" : "Создаю чат…";
   run(label, async () => {
-    const next = await api("fork", { chat, index, text: text || "" }, 90000);
+    const next = await api("fork", { chat, index: absolute, text: text || "" }, 90000);
     applyState(next);
     page = "chat";
     editingIndex = null;
@@ -4326,13 +4607,13 @@ function renderStatus() {
   }
   $("mic").disabled = !connected || !state.active || readOnly || voice?.phase === "transcribing";
   $("mic").hidden = !voiceIsAvailable(voice?.phase);
-  $("mic").replaceChildren(icon(voice?.phase === "recording" ? "stop" : "mic"));
+  setButtonIcon($("mic"), voice?.phase === "recording" ? "stop" : "mic");
   $("mic").setAttribute("aria-label", voice?.phase === "recording" ? "Закончить запись" : "Начать диктовку");
   const panelMic = $("panel-mic");
   if (panelMic) {
     panelMic.hidden = !voiceIsAvailable(voice?.phase);
     panelMic.disabled = !connected || !state.active || readOnly || voice?.phase === "transcribing";
-    panelMic.replaceChildren(icon(voice?.phase === "recording" ? "stop" : "mic"));
+    setButtonIcon(panelMic, voice?.phase === "recording" ? "stop" : "mic");
     panelMic.setAttribute("aria-label", voice?.phase === "recording" ? "Закончить запись" : "Начать диктовку");
   }
 
@@ -4348,7 +4629,7 @@ function renderStatus() {
   }
   const send = $("send");
   send.classList.toggle("stop", busy);
-  send.replaceChildren(icon(busy ? "stop" : "arrow-up"));
+  setButtonIcon(send, busy ? "stop" : "arrow-up");
   send.title = busy ? "Остановить ответ (Esc)" : "Отправить (Enter)";
   send.setAttribute("aria-label", busy ? "Остановить ответ" : "Отправить");
   send.disabled = !connected || navigating || recording || readOnly || !ready || (!busy && !draftText && !attachments.length);
@@ -5183,13 +5464,20 @@ function applyState(next) {
   if (request) clockRequest = request;
   if (!next.busy) clockRequest = undefined;
   billingUI.update(next.billing, next.busy);
+  // Один и тот же сбой не должен открывать окно пополнения снова и снова:
+  // пользователь мог закрыть его, чтобы дочитать переписку.
+  if (next.billingIssue && !billingIssueShown) {
+    billingIssueShown = true;
+    billingUI.failure(next.error || "insufficient quota");
+  } else if (!next.billingIssue) billingIssueShown = false;
   const previous = state.active?.id;
   const wasBusy = Boolean(state.busy);
   const previousName = state.active?.id && state.active.id === next.active?.id ? state.active.name : null;
-  state = next;
+  const merged = withLoadedHistory(next);
+  state = merged;
   if (next.busy) clearDone();
   else if (wasBusy && !next.error && previous === next.active?.id) {
-    const lastAssistant = [...(next.messages || [])].reverse().find((message) => message.role === "assistant");
+    const lastAssistant = [...(merged.messages || [])].reverse().find((message) => message.role === "assistant");
     if (lastAssistant && lastAssistant.status !== "stopped" && !lastAssistant.error) {
       // The chime is a background signal: keep quiet while the chat is being watched.
       if (document.hidden || !document.hasFocus()) playDoneChime();

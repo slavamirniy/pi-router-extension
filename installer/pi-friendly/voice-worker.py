@@ -37,7 +37,11 @@ started=0.0
 def stop_recording(request_id,cancel=False):
     global capture,chunks,current,busy
     with lock:
-        if request_id!=current:return
+        if request_id!=current:
+            # Чужой или устаревший id: подтверждаем готовность, чтобы кнопка
+            # микрофона не залипла в состоянии записи.
+            if not busy:emit(type='ready')
+            return
         if busy:
             if cancel:current=None
             return
@@ -84,7 +88,11 @@ def stop_recording(request_id,cancel=False):
 def start_recording(request_id):
     global capture,chunks,current,started
     with lock:
-        if capture is not None or busy:return
+        if capture is not None or busy:
+            # Запись уже идёт или идёт распознавание: сообщаем текущее состояние,
+            # иначе интерфейс останется на «Включаю микрофон…».
+            emit(type='ready' if busy else 'recording',id=request_id,seconds=0)
+            return
         current=request_id;chunks=[];started=time.monotonic()
     try:
         device=miniaudio.CaptureDevice(input_format=miniaudio.SampleFormat.FLOAT32,nchannels=1,sample_rate=16000,buffersize_msec=100)

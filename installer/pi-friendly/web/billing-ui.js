@@ -1,3 +1,5 @@
+import { isInsufficientFunds } from './billing-issue.js';
+
 export function createBillingUI(){
  const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text)x.textContent=text;if(cls)x.className=cls;return x;};
  const dialog=el('dialog',null,'billing-dialog');dialog.setAttribute('aria-labelledby','billing-title');document.body.append(dialog);
@@ -32,5 +34,8 @@ export function createBillingUI(){
  }
  async function checkOrder(){clearTimeout(pollTimer);if(!order)return;try{const o=await request('order',{id:order});if(o.status==='paid'){order=null;lastCheckout=null;shell('Баланс пополнен');dialog.append(el('p','Токены уже доступны. Можно продолжать разговор.'));const done=el('button','Вернуться к работе','billing-primary');done.onclick=()=>dialog.close();dialog.append(done);return;}if(['failed','cancelled'].includes(o.status)){order=null;return;}}catch{}pollTimer=setTimeout(checkOrder,5000);}
  document.getElementById('billing-open').onclick=show;
- return {update(next,busy=false){if(!next)return;state=next;const access=state.access;if(access==='ready'){shown='';return;}if(['empty','expired','key_expired'].includes(access)&&shown!==access&&!dialog.open&&!busy){shown=access;void show();}}};
+ // Запрос упал из-за нулевого баланса: сразу открываем пополнение, не дожидаясь
+ // следующего опроса счёта. Текст приходит и от роутера, и от провайдера модели.
+ function failure(message){if(!isInsufficientFunds(message)||dialog.open)return;if(state.access==='key_expired'){void show();return;}state={...state,access:'empty'};shown='';void show();}
+ return {update(next,busy=false,issue=false){if(!next)return;state=issue&&next.access!=='key_expired'?{...next,access:'empty'}:next;const access=state.access;if(access==='ready'){shown='';return;}if(['empty','expired','key_expired'].includes(access)&&shown!==access&&!dialog.open&&!busy){shown=access;void show();}},failure};
 }

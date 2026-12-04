@@ -14,6 +14,7 @@ const files = git('ls-tree', '-r', '--name-only', revision).toString().trim().sp
   /^web\/[\w.-]+\.png$/.test(f) ||
   /^(?:web|router)\/[\w.-]+\.(?:mjs|js|ts|css|html)$/.test(f) && !f.includes('.test.') ||
   /^subagents\/agents\/[\w.-]+\.md$/.test(f) ||
+  /^prompts\/[\w.-]+\.md$/.test(f) ||
   /^[\w.-]+\.(?:mjs|ts|py)$/.test(f) && !/(?:\.test\.|^test_|smoke|preview)/.test(f));
 const target = new URL('./pi-friendly/', import.meta.url);
 const manifest = {repository:'https://github.com/slavamirniy/pi-friendly', revision, version:'', embeddedRouter:true, files:{}};

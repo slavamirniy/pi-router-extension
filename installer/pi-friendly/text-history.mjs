@@ -1,28 +1,22 @@
-// Old tool output is the other half of oversized requests: a single `read` or a
-// chatty console command can carry hundreds of kilobytes and then travel with
-// every later request. Keep the newest long outputs intact and shorten older
-// ones to their first characters plus a short note about where they came from.
+// Tool output is capped only during a cleanup, never while a turn is running: a fresh result
+// is what the model is working with right now. Pi already caps a single result (50 KB or 2000
+// lines), so text alone never makes a request huge - but across a long turn the results add up,
+// and the cleanup shortens the ones from finished turns to their first characters plus a note
+// about where they came from. The note doubles as a marker: a shortened result ends with it,
+// so the same text is never shortened twice and the request stays byte-identical between sends.
 
 import { resolve } from "node:path";
+import { shortenHead } from "./turn-history.mjs";
 
-export const DEFAULT_TEXT_HISTORY_LIMIT = 15;
-export const DEFAULT_TEXT_HEAD_CHARS = 1000;
+export const DEFAULT_TEXT_CAP_CHARS = 4000;
 
 const BASH_TOOLS = new Set(["bash", "powershell", "shell"]);
 
-export function textHistoryLimit(prefs) {
-  return numberSetting("PI_FRIENDLY_TEXT_HISTORY", prefs?.textHistory, DEFAULT_TEXT_HISTORY_LIMIT, 0, 200);
-}
-
-export function textHeadChars(prefs) {
-  return numberSetting("PI_FRIENDLY_TEXT_HEAD", prefs?.textHeadChars, DEFAULT_TEXT_HEAD_CHARS, 100, 100_000);
-}
-
-function numberSetting(variable, fallback, preset, min, max) {
-  const env = String(process.env[variable] ?? "").trim();
-  const raw = Number(env !== "" ? env : fallback);
-  if (Number.isInteger(raw) && raw >= min && raw <= max) return raw;
-  return preset;
+export function textCapChars(prefs) {
+  const env = String(process.env.PI_FRIENDLY_TEXT_CAP ?? "").trim();
+  const raw = Number(env !== "" ? env : prefs?.textCap);
+  if (Number.isInteger(raw) && raw >= 200 && raw <= 200_000) return raw;
+  return DEFAULT_TEXT_CAP_CHARS;
 }
 
 function textBlocks(content) {
@@ -45,7 +39,7 @@ function fullPath(value, cwd) {
   const raw = String(value || "").trim();
   if (!raw || !cwd) return raw;
   try {
-    return resolve(String(cwd), raw);
+    return resolve(cwd, raw);
   } catch {
     return raw;
   }
@@ -69,46 +63,40 @@ function noteFor(message, args, cwd) {
   return tool ? `выдача была сокращена (${message.toolName})` : "выдача была сокращена";
 }
 
-function shorten(text, note, headChars) {
-  const head = Array.from(text).slice(0, headChars).join("");
-  return `${head.trimEnd()}\n\n${note}`;
-}
+const alreadyShortened = (text, note) => text.endsWith(note);
 
-export function pruneOldToolTexts(messages, limit = DEFAULT_TEXT_HISTORY_LIMIT, headChars = DEFAULT_TEXT_HEAD_CHARS, cwd = "") {
+// `limitIndex` protects everything from that message on (the running turn). Returns the original
+// array when nothing changes; the input is never mutated.
+export function capToolTexts(messages, options = {}) {
   if (!Array.isArray(messages)) return messages;
-  const keep = Number.isInteger(limit) && limit >= 0 ? limit : DEFAULT_TEXT_HISTORY_LIMIT;
-  const head = Number.isInteger(headChars) && headChars > 0 ? headChars : DEFAULT_TEXT_HEAD_CHARS;
+  const cap = Number.isInteger(options.capChars) && options.capChars > 0 ? options.capChars : DEFAULT_TEXT_CAP_CHARS;
+  const cwd = typeof options.cwd === "string" ? options.cwd : "";
+  const limit = Number.isInteger(options.limitIndex) ? options.limitIndex : messages.length;
   const calls = toolArguments(messages);
-  let budget = keep;
   let changed = false;
   const result = messages.slice();
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+
+  for (let index = 0; index < messages.length && index < limit; index += 1) {
     const message = messages[index];
     if (!message) continue;
     if (message.role === "bashExecution") {
       const output = typeof message.output === "string" ? message.output : "";
-      if (Array.from(output).length <= head) continue;
-      if (budget > 0) {
-        budget -= 1;
-        continue;
-      }
-      result[index] = { ...message, output: shorten(output, noteFor(message, undefined, cwd), head) };
+      if (Array.from(output).length <= cap) continue;
+      const note = noteFor(message, undefined, cwd);
+      if (alreadyShortened(output, note)) continue;
+      result[index] = { ...message, output: shortenHead(output, cap, note) };
       changed = true;
       continue;
     }
     if (message.role !== "toolResult") continue;
-    const content = message.content;
-    const texts = textBlocks(content);
-    if (!texts.length) continue;
-    const full = texts.map((block) => block.text).join("\n");
-    if (Array.from(full).length <= head) continue;
-    if (budget > 0) {
-      budget -= 1;
-      continue;
-    }
+    const blocks = textBlocks(message.content);
+    if (!blocks.length) continue;
+    const full = blocks.map((block) => block.text).join("\n");
+    if (Array.from(full).length <= cap) continue;
     const note = noteFor(message, calls.get(message.toolCallId), cwd);
-    const others = Array.isArray(content) ? content.filter((block) => block?.type !== "text") : [];
-    result[index] = { ...message, content: [{ type: "text", text: shorten(full, note, head) }, ...others] };
+    if (alreadyShortened(full, note)) continue;
+    const others = message.content.filter((block) => block?.type !== "text");
+    result[index] = { ...message, content: [{ type: "text", text: shortenHead(full, cap, note) }, ...others] };
     changed = true;
   }
   return changed ? result : messages;

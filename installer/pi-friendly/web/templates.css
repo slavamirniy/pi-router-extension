@@ -1,0 +1,563 @@
+
+/* ============================================================
+   Стартовый экран: шаблоны, карточка шаблона, бриф
+   Шаблон — готовый бриф: он задаёт вопросы и сразу начинает работу.
+   ============================================================ */
+
+.onboarding-card { width: min(960px, 100%); }
+#onboarding-start { align-items: stretch; }
+
+/* ---------- ряд шаблонов ---------- */
+
+.tpl-row {
+  display: grid;
+  /* Пять колонок = «Создать проект» + четыре шаблона в первом ряду.
+     Раскрытый список переносится на следующую строку, а не сжимает плитки. */
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px 14px;
+  margin-top: 8px;
+  text-align: left;
+}
+.tpl-row[hidden] { display: none; }
+
+.tpl-tile {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.tpl-tile .tpl-thumb {
+  display: block;
+  aspect-ratio: 3 / 2;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--ring);
+  overflow: hidden;
+  transition: background 120ms ease;
+}
+.tpl-tile .tpl-thumb svg { display: block; width: 100%; height: 100%; }
+.tpl-tile:hover .tpl-thumb { background: var(--surface-raised); }
+.tpl-tile .tpl-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.1px;
+}
+.tpl-tile .tpl-meta { color: var(--muted); font-size: 10.5px; line-height: 1.25; }
+
+/* пустой проект: тот же размер, пунктирная обводка, заливка только на hover */
+.tpl-tile.is-new .tpl-thumb {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed var(--text);
+}
+.tpl-tile.is-new:hover .tpl-thumb { background: var(--surface-raised); }
+.tpl-tile.is-new .tpl-thumb svg { width: 21px; height: 21px; stroke-width: 1.7; }
+
+/* Служебная строка под плитками: «Все шаблоны» и «Обновить шаблоны» —
+   тонкие текстовые ссылки, а не ещё две прямоугольные плитки. */
+.tpl-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: -2px;
+}
+.tpl-foot:only-child { display: none; }
+
+.tpl-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.tpl-link svg { width: 13px; height: 13px; flex: none; }
+.tpl-link:hover:not(:disabled) { color: var(--text); }
+.tpl-link:disabled { cursor: default; opacity: 0.7; }
+.tpl-link:focus-visible { outline: 2px solid var(--text-2); outline-offset: 3px; border-radius: 4px; }
+.tpl-link.is-busy svg { animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .tpl-link.is-busy svg { animation: none; }
+}
+
+/* скелеты на время загрузки */
+.tpl-tile.skeleton { pointer-events: none; }
+.tpl-tile.skeleton .bar { height: 10px; border-radius: 4px; background: var(--surface-raised); }
+.tpl-tile.skeleton .bar.short { width: 60%; height: 8px; }
+.tpl-tile.skeleton .tpl-thumb,
+.tpl-tile.skeleton .bar { animation: tpl-pulse 1.6s ease-in-out infinite; }
+@keyframes tpl-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) {
+  .tpl-tile.skeleton .tpl-thumb,
+  .tpl-tile.skeleton .bar { animation: none; }
+}
+
+/* ---------- ваши проекты ---------- */
+
+.start-projects { margin-top: 4px; }
+.start-projects[hidden] { display: none; }
+
+.start-divider { display: flex; align-items: center; gap: 12px; margin: 22px 0 10px; }
+.start-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.start-divider i { flex: 1; height: 1px; background: var(--divider); }
+
+.start-list { display: grid; gap: 6px; }
+
+.start-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--ring);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.start-row:hover { background: var(--surface-raised); }
+.start-row .start-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: var(--ring);
+  color: var(--text-2);
+}
+.start-row .start-icon svg { width: 18px; height: 18px; }
+.start-copy { min-width: 0; }
+.start-copy strong {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start-copy small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+.start-row > svg:last-child { width: 16px; height: 16px; color: var(--disabled); }
+.start-row.flash { animation: start-flash 1.1s ease; }
+@keyframes start-flash { 0% { background: var(--surface-raised); } 100% { background: var(--surface); } }
+
+.start-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 2px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.start-all:hover { color: var(--text); }
+.start-all svg { width: 15px; height: 15px; }
+
+/* ---------- карточка шаблона ---------- */
+
+.tpl-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+:root[data-theme="dark"] .tpl-overlay { background: rgba(0, 0, 0, 0.46); }
+.tpl-overlay[hidden] { display: none; }
+.tpl-overlay.is-open { opacity: 1; }
+
+.tpl-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  grid-template-areas: "b p" "a p";
+  width: min(700px, 100%);
+  max-height: min(620px, calc(100vh - 48px));
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: var(--menu-shadow);
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(16px);
+  filter: blur(5px);
+  transition: opacity 200ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1), filter 260ms ease;
+}
+.tpl-overlay.is-open .tpl-card { opacity: 1; transform: translateY(0); filter: blur(0); }
+@media (prefers-reduced-motion: reduce) {
+  .tpl-overlay, .tpl-card { transition: none; }
+}
+
+.tpl-preview {
+  grid-area: p;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface);
+  box-shadow: inset 1px 0 0 var(--line);
+}
+.tpl-preview svg { width: min(196px, 100%); height: auto; }
+
+.tpl-card-body {
+  grid-area: b;
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  overflow: auto;
+  padding: 26px 22px 6px 28px;
+}
+.tpl-card-eyebrow {
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.tpl-card-body h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.55px;
+  line-height: 1.2;
+}
+.tpl-card-lead { margin: 0; max-width: 40ch; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.tpl-card-label {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.tpl-card-questions { display: grid; margin: 2px 0 0; padding: 0; list-style: none; }
+.tpl-card-questions li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 7px;
+  padding: 7px 0;
+  border-top: 1px solid var(--divider);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.tpl-card-questions li:first-child { border-top: 0; }
+.tpl-card-questions .num { padding-top: 2px; color: var(--disabled); font-size: 10px; letter-spacing: 0.04em; }
+
+.tpl-card-actions {
+  grid-area: a;
+  display: flex;
+  justify-content: flex-start;
+  align-self: end;
+  gap: 8px;
+  padding: 12px 22px 22px 12px;
+}
+.tpl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  font: 500 12.5px/1 var(--font);
+  cursor: pointer;
+}
+.tpl-btn.primary { background: var(--text); color: var(--bg); font-weight: 600; }
+.tpl-btn.primary:hover:not(:disabled) { background: #333333; }
+:root[data-theme="dark"] .tpl-btn.primary:hover:not(:disabled) { background: #ffffff; color: #171717; }
+.tpl-btn.ghost { background: transparent; color: var(--muted); }
+.tpl-btn.ghost:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+.tpl-btn:disabled { opacity: 0.5; cursor: default; }
+.tpl-btn .spinner {
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid rgba(127, 127, 127, 0.4);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@media (max-width: 860px) {
+  .tpl-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tpl-card { grid-template-columns: 1fr; grid-template-areas: "p" "b" "a"; max-height: calc(100vh - 32px); }
+  .tpl-preview { padding: 18px; box-shadow: inset 0 -1px 0 var(--line); }
+  .tpl-card-body { padding: 18px 18px 6px; }
+  .tpl-card-actions { justify-content: flex-end; padding: 12px 18px 18px; }
+}
+@media (max-width: 520px) {
+  .tpl-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .start-row { min-height: 54px; }
+}
+
+/* ---------- бриф ---------- */
+
+.brief-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(90% 70% at 50% 108%, var(--surface) 0%, transparent 72%), var(--bg);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.brief-overlay[hidden] { display: none; }
+.brief-overlay.is-open { opacity: 1; }
+
+.brief-card {
+  display: grid;
+  gap: 12px;
+  width: min(520px, 100%);
+  padding: 26px;
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: var(--card-shadow);
+}
+.brief-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.brief-step { color: var(--muted); font-size: 10.5px; font-weight: 500; letter-spacing: 0.07em; text-transform: uppercase; }
+.brief-title { color: var(--muted); font-size: 11.5px; }
+.brief-progress { height: 3px; border-radius: 2px; background: var(--surface-raised); overflow: hidden; }
+.brief-progress i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  background: var(--text);
+  transition: width 220ms ease;
+}
+.brief-card h2 { margin: 4px 0 0; font-size: 20px; font-weight: 600; letter-spacing: -0.45px; line-height: 1.25; }
+#brief-answer {
+  width: 100%;
+  min-height: 64px;
+  max-height: 180px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--ring);
+  color: var(--text);
+  font: 14px/1.5 var(--font);
+  resize: none;
+}
+#brief-answer:focus { outline: none; box-shadow: var(--focus); }
+.brief-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.brief-actions .tpl-btn { min-width: 108px; }
+
+/* ---------- бриф с вопросами от модели ---------- */
+
+.interview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 97;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(90% 70% at 50% 108%, var(--surface) 0%, transparent 72%), var(--bg);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.interview-overlay[hidden] { display: none; }
+.interview-overlay.is-open { opacity: 1; }
+
+.interview-card {
+  display: grid;
+  /* Заголовок и кнопки всегда на месте, прокручивается только тело:
+     строки объявлены явно, иначе grid не даёт внутреннему блоку сжаться. */
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+  gap: 12px;
+  width: min(660px, 100%);
+  max-height: min(760px, calc(100vh - 48px));
+  min-height: 0;
+  padding: 28px 28px 20px;
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+}
+
+.interview-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.interview-step {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.interview-note { color: var(--muted); font-size: 13px; text-align: right; }
+.interview-note[hidden] { display: none; }
+
+.interview-card h2 {
+  margin: 2px 0 0;
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  line-height: 1.22;
+}
+.interview-sub { margin: 0; max-width: 54ch; color: var(--muted); font-size: 15px; line-height: 1.55; }
+.interview-sub[hidden] { display: none; }
+
+.interview-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 2px 6px;
+}
+.interview-questions { display: grid; gap: 18px; }
+
+.interview-question { display: grid; gap: 12px; }
+.interview-question-text {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+  line-height: 1.4;
+}
+
+/* Варианты идут друг под другом: так читается сверху вниз и не ломается
+   на узком экране, где две колонки превращались в кашу. */
+.interview-options { display: flex; flex-direction: column; gap: 8px; }
+
+.interview-option {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: var(--ring);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.interview-option:hover { background: var(--surface-raised); }
+.interview-option:has(.interview-check:checked) { background: var(--surface-raised); box-shadow: var(--focus); }
+.interview-check {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--text);
+  cursor: pointer;
+  flex: none;
+}
+
+.interview-input,
+.interview-other {
+  width: 100%;
+  padding: 13px 15px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--ring);
+  color: var(--text);
+  font: 15px/1.55 var(--font);
+  resize: none;
+}
+.interview-input { min-height: 130px; }
+.interview-input-small { min-height: 84px; }
+.interview-other { min-height: 46px; font-size: 15px; }
+.interview-input:focus,
+.interview-other:focus { outline: none; box-shadow: var(--focus); }
+
+.interview-thinking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 96px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.interview-thinking .spinner {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1.5px solid var(--line);
+  border-top-color: var(--text-2);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.interview-summary { display: grid; gap: 10px; }
+.interview-summary-block {
+  display: grid;
+  gap: 3px;
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--ring);
+}
+.interview-summary-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.interview-summary-text { margin: 0; font-size: 15px; line-height: 1.5; }
+.interview-summary-empty { margin: 0; color: var(--muted); font-size: 15px; }
+
+.interview-error { margin: 0; min-height: 0; color: var(--red); font-size: 14px; }
+.interview-error:empty { display: none; }
+
+.interview-actions { display: flex; align-items: center; gap: 8px; }
+.interview-actions .tpl-btn { min-width: 118px; min-height: 42px; font-size: 14.5px; }
+.interview-gap { flex: 1; }
+.interview-skip {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+.interview-skip:hover { color: var(--text); }
+.interview-skip[hidden] { display: none; }
+
+@media (max-width: 620px) {
+  .interview-card { padding: 20px 18px 16px; }
+  .interview-card h2 { font-size: 22px; }
+  .interview-actions { flex-wrap: wrap; }
+  .interview-actions .tpl-btn { flex: 1 1 120px; }
+  .interview-gap { display: none; }
+}
