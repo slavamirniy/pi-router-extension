@@ -2217,6 +2217,7 @@ h1 {
   gap: 2px;
   flex: none;
 }
+#image-gallery-open,
 #attach,
 #mic,
 #queue-send,
@@ -2983,39 +2984,34 @@ dialog p {
 /* ============================== images ============================== */
 
 .image-gallery-open {
-  position: fixed;
-  right: 20px;
-  /* Высота поля ввода приходит из --composer-h: при любом масштабе и любой
-     высоте композера кнопка остаётся в правом нижнем углу, а не уезжает
-     в середину экрана, как это делала прежняя пара жёстких медиазапросов. */
-  bottom: max(20px, calc(var(--composer-h, 0px) + 14px));
-  z-index: 18;
+  /* Кнопка живёт в панели поля ввода, рядом с «Ещё действия» и скрепкой:
+     здесь её ищут, и здесь она не «плавает» посреди пустого экрана. */
+  position: relative;
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: var(--bg);
-  color: var(--text-2);
-  box-shadow: var(--menu-shadow);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
 }
 .image-gallery-open:hover { color: var(--accent-ink); background: var(--accent-tint); }
-.image-gallery-open svg { width: 19px; height: 19px; }
+.image-gallery-open svg { width: 17px; height: 17px; }
 .image-count {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: -2px;
+  right: -2px;
   display: grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
-  font: 600 10px/1 var(--font);
+  font: 600 9px/1 var(--font);
 }
 
 /* ============================== subagents ============================== */
@@ -3507,11 +3503,7 @@ button.image-job-visual { cursor: pointer; }
   animation: spin .7s linear infinite;
   flex: none;
 }
-@media (max-width: 1320px) {
-  .image-gallery-open { right: 16px; }
-}
 @media (max-width: 760px) {
-  .image-gallery-open { right: 12px; }
   .studio-row { grid-template-columns: 1fr; }
   .image-jobs { grid-template-columns: 1fr; }
   .gallery-cards { grid-template-columns: repeat(auto-fill,minmax(140px,1fr)); }
@@ -4333,9 +4325,6 @@ button.image-job-visual { cursor: pointer; }
   }
 }
 /* final image panel controls */
-.image-gallery-open {
-  border-radius: 12px;
-}
 .image-panel .gallery-tabs {
   display: flex;
   gap: 2px;

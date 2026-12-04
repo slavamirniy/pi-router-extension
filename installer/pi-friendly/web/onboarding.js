@@ -3,7 +3,7 @@ export const voiceIsAvailable = (phase) => ["ready", "starting", "recording", "t
 
 // Подсказка стоит рядом с элементом, а не поверх него. Отступ небольшой: прежние
 // 78 пикселей при узком окне выталкивали её на заголовок страницы.
-export const COACH_GAP = 20;
+export const COACH_GAP = 28;
 /** Поля экрана, в которые подсказка не должна выезжать. */
 export const COACH_MARGIN = 12;
 
@@ -133,6 +133,8 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
     if (item.expired) { hide(id); return; }
     item.node.classList.add("is-visible");
     item.node.setAttribute("aria-hidden", "false");
+    positionLater(120);
+    positionLater(420);
     if (item.timer === null) {
       item.timer = setTimer(() => { item.expired = true; hide(id); }, 3000);
     }
@@ -162,7 +164,7 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
       const upward = place.side === "below";
       const border = upward ? edge.bottom : edge.top;
       const from = upward ? place.top : place.top + size.height;
-      const length = Math.max(14, Math.round(Math.abs(border - from) - 6));
+      const length = Math.max(18, Math.round(Math.abs(border - from) - 4));
       arrow.setAttribute("viewBox", `0 0 32 ${length}`);
       arrow.style.width = "32px";
       arrow.style.height = `${length}px`;
@@ -177,8 +179,12 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
     const toRight = place.side === "right";
     const border = toRight ? edge.right : edge.left;
     const from = toRight ? place.left : place.left + size.width;
-    const length = Math.max(14, Math.round(Math.abs(border - from) - 6));
-    const lineY = Math.round(Math.min(Math.max(target.top + target.height / 2 - place.top, 16), Math.max(16, size.height - 16)));
+    const length = Math.max(22, Math.round(Math.abs(border - from) - 4));
+    // Линия стрелки идёт ровно в центр элемента: подсказка высотой в одну
+    // строку (21 px) с прежним «не ниже 16 px» уезжала на 5 px вниз.
+    const lineY = Math.round(
+      Math.min(Math.max(target.top + target.height / 2 - place.top, 8), Math.max(8, size.height - 8)),
+    );
     arrow.setAttribute("viewBox", `0 0 ${length} 32`);
     arrow.style.width = `${length}px`;
     arrow.style.height = "32px";
@@ -188,6 +194,14 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
       "d",
       toRight ? `M${length - 2} 16H2m7-7-7 7 7 7` : `M2 16H${length - 2}m-7-7 7 7-7 7`,
     );
+  }
+
+  function positionLater(delay) {
+    // Карточка создания проекта сужается уже после вызова update(), поэтому
+    // одного кадра мало: повторяем пересчёт, когда вёрстка устоялась.
+    setTimer(() => {
+      if ([...hints.values()].some((item) => item.node.classList.contains("is-visible"))) positionSoon();
+    }, delay);
   }
 
   function positionSoon() {

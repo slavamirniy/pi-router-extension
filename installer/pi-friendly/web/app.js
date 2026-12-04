@@ -1511,7 +1511,6 @@ function wireChrome() {
     }
   });
   window.addEventListener("resize", () => {
-    syncComposerHeight();
     if (modelMenu.matches(":popover-open")) positionModels();
     if (chatMenu.matches(":popover-open")) positionChatMenu();
   });
@@ -4599,19 +4598,7 @@ function progressTime() {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/**
- * Кнопка картинок висит в правом нижнем углу над полем сообщения. Высоту поля
- * нельзя зашить числом: она зависит от очереди, вложений и масштаба страницы,
- * поэтому композер сам сообщает её через CSS-переменную.
- */
-function syncComposerHeight() {
-  const wrap = document.querySelector(".composer-wrap");
-  const height = wrap ? Math.ceil(wrap.getBoundingClientRect().height) : 0;
-  document.documentElement.style.setProperty("--composer-h", height + "px");
-}
-
 function renderStatus() {
-  syncComposerHeight();
   const busy = Boolean(state.busy);
   const ready = state.ready !== false;
   const voice = state.voice;
