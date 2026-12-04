@@ -97,11 +97,35 @@ export async function startWebServer({billing,projects,listSessions,readSession,
   changed();
  });
  const unsub=voice?.subscribe?.(event=>{if(event.type==='state'){state.voice=event.state;if(['ready','error'].includes(event.state.phase))voiceOwned=false;changed();}if(event.type==='text'&&event.context?.web){state.dictation={id:randomBytes(8).toString('hex'),text:event.text,chat:event.context.chat};voiceOwned=false;changed();}if(event.type==='error'&&voiceOwned){state.error=event.message;voiceOwned=false;changed();}});
+ // Перечень сессий читается с диска целиком (у активного пользователя это сотни
+ // файлов и сотни мегабайт), поэтому держим его в кеше и обновляем в фоне.
+ let sessionsAt=0,sessionsRun=null,sessionsLoaded=false;
+ // Удаление, архивация, восстановление и переименование меняют файлы сессий:
+ // после них кеш перечня нужно прочитать заново.
+ const invalidateSessions=()=>{sessionsLoaded=false;};
+ async function sessionList({force=false}={}){
+  // Пустой список — это тоже результат: иначе у нового пользователя сессии
+  // перечитывались бы при каждом действии.
+  if(!force&&sessionsLoaded&&Date.now()-sessionsAt<15000)return allSessions;
+  if(sessionsRun)return sessionsRun;
+  sessionsRun=(async()=>{
+   try{const registered=new Set((allProjects=projects.list()).map(p=>folderKey(p.cwd)));
+    allSessions=(await listSessions()).filter(s=>s.cwd&&registered.has(folderKey(s.cwd)));
+    sessionsAt=Date.now();sessionsLoaded=true;}finally{sessionsRun=null;}
+   return allSessions;
+  })();
+  return sessionsRun;
+ }
+ // Новый чат добавляем в память сразу: пользователю не нужно ждать перечитывания всех сессий.
+ function addSession(session){
+  allSessions=[session,...allSessions.filter(s=>key(s.path)!==key(session.path))];
+  sessionsAt=Date.now();
+ }
  async function catalog(){
   allProjects=projects.list();
   const registered=new Set(allProjects.map(p=>folderKey(p.cwd)));
   const known=new Set();
-  allSessions=(await listSessions()).filter(s=>s.cwd&&registered.has(folderKey(s.cwd)));
+  await sessionList();
   for(const s of allSessions)known.add(key(s.path));
   return allProjects.map(p=>{
    const projectKey=key(folderKey(p.cwd));
@@ -459,7 +483,14 @@ export async function startWebServer({billing,projects,listSessions,readSession,
     if(req.method==='GET'&&url.pathname==='/api/events'){const id=url.searchParams.get('tab');if(validTab(id))attachTab(id,res);res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write('data: '+JSON.stringify(snapshot())+'\n\n');clients.add(res);req.on('close',()=>clients.delete(res));return;}
     if(req.method==='GET'&&url.pathname==='/api/billing'){reply(200,billing?.snapshot()||{});return;}
     if(req.method==='GET'&&url.pathname==='/api/offers'){if(!billing)throw Error('Пополнение не подключено.');reply(200,await billing.offers());return;}
-    if(req.method==='GET'&&url.pathname==='/api/catalog'){reply(200,{projects:await catalog()});return;}
+    if(req.method==='GET'&&url.pathname==='/api/catalog'){
+     // Отвечаем из кеша сразу, а свежий перечень сессий подтягиваем в фоне и
+     // присылаем событием: чтение всех файлов сессий — это секунды, и ждать их
+     // на каждом открытии списка незачем.
+     const projectsNow=await catalog();
+     void sessionList({force:true}).then(()=>{changed();broadcast();}).catch(()=>{});
+     reply(200,{projects:projectsNow});return;
+    }
     if(req.method==='GET'&&url.pathname==='/api/models'){reply(200,{models:(await models()).map(m=>({id:m.id,name:m.name||m.id,provider:m.provider}))});return;}
     if(req.method==='GET'&&url.pathname==='/api/templates'){
      // Список шаблонов приходит с сервера-роутера и может занять время.
@@ -604,11 +635,19 @@ export async function startWebServer({billing,projects,listSessions,readSession,
       if(data.template&&!template&&loadTemplates){try{await templateList();}catch{}template=resolveTemplate(data.template);}
       if(data.template&&!template)throw new Error('Шаблон не найден.');
       const name=String(data.name||(template?template.name:'')).trim();
-      const p=projects.create(name);await catalog();const path=projects.createChat(p.cwd);
-      await openSession({path,cwd:p.cwd},{waitForReady:data.fast!==true});
+      const p=projects.create(name);
+      // Каталог не перечитываем целиком: реестр проектов — это дешёвое чтение,
+      // а перечень сессий берём из кеша (или догружаем один раз).
+      allProjects=projects.list();
+      await sessionList();
+      const path=projects.createChat(p.cwd);
+      const createdSession={path,cwd:p.cwd,id:(/_([0-9a-f-]{8,})\.jsonl$/i.exec(path)||[])[1]||key(path),name:template?template.name:'Новый чат',modified:new Date().toISOString(),messageCount:0};
+      addSession(createdSession);
+      await openSession(createdSession,{waitForReady:data.fast!==true});
       // Чат из шаблона сразу называется по шаблону, а не по первой фразе задачи.
+      // Ответа дочернего pi не ждём: имя уходит в него фоном, чат уже открыт.
       if(template&&active){
-       try{await rpc.request('set_session_name',{name:template.name},10000);}catch{}
+       void rpc?.request('set_session_name',{name:template.name},10000)?.catch?.(()=>{});
        if(active.id===key(path))active={...active,name:template.name,named:true};
       }
       const created=snapshot();
@@ -623,7 +662,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
      }finally{navigating=false;}
      return;
     }
-    if(action==='new-chat'){ensureIdle();navigating=true;try{await catalog();const p=allProjects.find(p=>key(folderKey(p.cwd))===data.project);if(!p)throw new Error('Сначала выберите проект.');const path=projects.createChat(p.cwd);await openSession({path,cwd:p.cwd},{waitForReady:data.fast!==true});reply(200,snapshot());}finally{navigating=false;}return;}
+    if(action==='new-chat'){ensureIdle();navigating=true;try{allProjects=projects.list();await sessionList();const p=allProjects.find(p=>key(folderKey(p.cwd))===data.project);if(!p)throw new Error('Сначала выберите проект.');const path=projects.createChat(p.cwd);const createdSession={path,cwd:p.cwd,id:(/_([0-9a-f-]{8,})\.jsonl$/i.exec(path)||[])[1]||key(path),modified:new Date().toISOString(),messageCount:0};addSession(createdSession);await openSession(createdSession,{waitForReady:data.fast!==true});reply(200,snapshot());}finally{navigating=false;}return;}
     if(action==='open'){ensureIdle();navigating=true;try{if(!allProjects.length||!allSessions.some(s=>key(s.path)===data.id))await catalog();const session=allSessions.find(s=>key(s.path)===data.id);if(!session)throw new Error('Разговор не найден. Обновите проекты.');await openSession(session,{waitForReady:data.fast!==true});reply(200,snapshot());}finally{navigating=false;}return;}
     if(action==='voice'){
      if(!voice)throw new Error('Голос ещё не готов. Откройте интерфейс из pi.');
@@ -696,6 +735,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
       for(let n=1;await exists(target);n++)target=join(dir,`${stem}-restored-${n}${ext}`);
       await rename(source,target);
      }
+     invalidateSessions();
      const projects=await catalog();changed();
      reply(200,{ok:true,projects});return;
     }
@@ -761,6 +801,7 @@ export async function startWebServer({billing,projects,listSessions,readSession,
       for(let n=1;await exists(target);n++)target=join(archived,`${stem}-${n}${ext}`);
       await rename(session.path,target);
      }
+     invalidateSessions();
      const projects=await catalog();changed();
      reply(200,{ok:true,projects});return;
     }

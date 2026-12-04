@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/slavamirniy/pi-friendly",
-  "revision": "a6b7dc01ad89b6b1691c2cc6284b6ab5b8dbd6ea",
-  "version": "0.17.18",
+  "revision": "744f46e74353b5aeb92b52a62d232b4e3e4f3527",
+  "version": "0.17.19",
   "embeddedRouter": true,
   "files": {
     "LICENSE": "7619509f890e5995b858f525a59dad4346b788c598db54b6ad8f4e51cda7c1bd",
@@ -27,7 +27,7 @@
     "model-picker.mjs": "b1780b708aea29663432a48b89401530e60b9016dc09a1227f960d65d586c689",
     "model-preference.mjs": "91ab8ecfa8c38ab0dc103fadd60de50993d435ebb77a38408a5eb5a220cfd2af",
     "mouse.mjs": "4f5c6433c8a8cd97020364a0777e650edb8552b4a8f5fd8ad0c51d1651e258e0",
-    "package.json": "31e95a88a359f5f528e6feb778f85ce1d773720640d169432e5b6ef0310bf4db",
+    "package.json": "afb94f6547ee14df4f0be1f94c95ebd4b4a351a31b0b7c8966b4feca8ba2b959",
     "project-form.mjs": "990d61dab347a589bfe9c6bdd5f066c082b1d02f1b1487f92d4e41df573bc6c0",
     "projects.mjs": "9f005f4662b9102ba536e58b1cdd35c78c1cc0121cb0465f1de83008f7a18394",
     "prompts.mjs": "90fc5fcf11971215a7edb395bfa47d2dd5f53b5bdd43b4614ce794bb4be3b932",
@@ -59,7 +59,7 @@
     "web-host.mjs": "3c01f338d3dc6e4f90be04c367e47d0936bfda0fe8e4d2efee894d0d250b61a0",
     "web-messages.mjs": "adafd0d6ed97106947fe6ad5c699c7745514e0039204fb0c0d93fd2114403e32",
     "web-rpc.mjs": "2980995a7f726b41522f0264f9d0f0f821b363ac2e44ed2ad4971e57aa8211a6",
-    "web-server.mjs": "ebf92a67c7c93459a4b66c015b442c7076b31b2302cb197d7d5054fd8a4d7106",
+    "web-server.mjs": "ecc0fe05294436fbd22d39401a7f13d3e033f6a7b4e3b47ddf08546c1c6358b3",
     "web/ai-diy.png": "ce353036890960615073158ff65bb5dc392104371e3110e3c1bb42c40f0c83dd",
     "web/app.css": "74b8b94d2b5d0f27321eef36d705af8daf269f4a2108971e811dc43b823456d6",
     "web/app.js": "0c537aa15dc1155f692d36d5415a73d60d083d3436bec4a9ae781653008046bf",
