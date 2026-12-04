@@ -18,7 +18,7 @@ $TaskProvider = if ($env:PI_PROVIDER_NAME) { $env:PI_PROVIDER_NAME } else { 'rou
 $TaskDefault = $env:PI_DEFAULT_MODEL
 $TaskConfigDir = $env:PI_CODING_AGENT_DIR
 Remove-Item Env:PI_API_KEY,Env:PI_BASE_URL,Env:PI_PROVIDER_NAME,Env:PI_DEFAULT_MODEL -ErrorAction SilentlyContinue
-$TaskSource = 'https://raw.githubusercontent.com/slavamirniy/pi-router-extension/bdc10c2966b46737cbf0819f2f6495ceda220afd'
+$TaskSource = 'https://raw.githubusercontent.com/slavamirniy/pi-router-extension/3331b4adb344c20aeb7030ef8dbad37d2bb2a68d'
 if ([string]::IsNullOrWhiteSpace($TaskBase)) { throw 'Set PI_BASE_URL to your API address, including /v1.' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 function Write-Ok([string]$Message) {
@@ -228,7 +228,7 @@ $TaskManifest = @{
     'installer/autoupdate/update.mjs' = '7dc23c9ade8a379debe873aa230ae6890253ab90a29983f1f3640e73d17843ab'
     'installer/autoupdate/worker.mjs' = '069e1ca196a040236a6f77446058c0ceb0581d1677c546e179432c87ecc5bb44'
     'installer/autoupdate/trust.mjs' = '3e5956795d64574ae1065dc3fe03788e7a750e28ebb0e9e9681f621ddf450417'
-    'installer/pi-friendly/bundle.json' = '4479e53818f6b3fada820c58bab3de53a7b5fd980864d4b446c651df84736206'
+    'installer/pi-friendly/bundle.json' = '9aadac99e489b0fac838c8bf9378144205e1ea1e2c8e47edb9dcc47ed7898970'
     'installer/pi-friendly/LICENSE' = '7619509f890e5995b858f525a59dad4346b788c598db54b6ad8f4e51cda7c1bd'
     'installer/pi-friendly/activity.mjs' = '753079e60811b8d61986db4da0a973ea91ea2e6b446095656a1e9650bd345821'
     'installer/pi-friendly/billing-panel.mjs' = '626d873c355d466d45c33b190dabaeeae5c5dd7153195421336c292f7019abda'
@@ -252,7 +252,7 @@ $TaskManifest = @{
     'installer/pi-friendly/model-picker.mjs' = 'b1780b708aea29663432a48b89401530e60b9016dc09a1227f960d65d586c689'
     'installer/pi-friendly/model-preference.mjs' = '91ab8ecfa8c38ab0dc103fadd60de50993d435ebb77a38408a5eb5a220cfd2af'
     'installer/pi-friendly/mouse.mjs' = '4f5c6433c8a8cd97020364a0777e650edb8552b4a8f5fd8ad0c51d1651e258e0'
-    'installer/pi-friendly/package.json' = 'c6f32feb0c54894bc73a260c8ab044c7a321ae2b7ff715c6763d190bbe2cc547'
+    'installer/pi-friendly/package.json' = '7007abb101c1d6f682dc40fc7c9095a437033eb83588a821cc1df40b268f84b8'
     'installer/pi-friendly/project-form.mjs' = '990d61dab347a589bfe9c6bdd5f066c082b1d02f1b1487f92d4e41df573bc6c0'
     'installer/pi-friendly/projects.mjs' = '9f005f4662b9102ba536e58b1cdd35c78c1cc0121cb0465f1de83008f7a18394'
     'installer/pi-friendly/prompts.mjs' = '90fc5fcf11971215a7edb395bfa47d2dd5f53b5bdd43b4614ce794bb4be3b932'
@@ -291,7 +291,7 @@ $TaskManifest = @{
     'installer/pi-friendly/web/attachments.js' = '49366bf020821f68ff0f96395d1f8c9e12d8d4b0a8075ecdf65561a095ec8d5e'
     'installer/pi-friendly/web/billing-issue.js' = '54f0b10d2d401a82ca08f6e1bae8f8c471b3b8f8b875556e65d4770c919f5fb1'
     'installer/pi-friendly/web/billing-ui.js' = '3d80a0f2c48e98bbdf4c1cca9722e4a9a341b5a229f0872d22b5cd298f5d2169'
-    'installer/pi-friendly/web/brief.js' = '56768fa74cd9de314d371f2d3f6d3bcc471309463515c4b3a4fa6cb74d94370a'
+    'installer/pi-friendly/web/brief.js' = 'b6eecf7765e73d4f9a789b8e6e9cf18436f4d31c3a1b8d73a7054cea33bb3e59'
     'installer/pi-friendly/web/chrome.js' = '6a3018e92ad07fe310d67c10e3f82bde59ef205b920ef5b44289f0805b4d07f8'
     'installer/pi-friendly/web/fonts/OFL-Geist-Mono.txt' = 'cc815ed4fc045f0e991abb10395b7932bd028c6a067deb13316d6002105074e6'
     'installer/pi-friendly/web/fonts/OFL-Geist.txt' = '71609cbb5c78b5870d712eab73a31d76622635c6ed034ab5cee3b9ecbda8685f'
