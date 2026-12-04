@@ -148,22 +148,25 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
     item.node.setAttribute("aria-hidden", "true");
   }
 
-  /** Стрелка от подсказки к элементу: длина ровно до края элемента. */
-  function drawArrow(item, place, target, size) {
+  /**
+   * Стрелка от подсказки к цели. Кончается на краю блока (поля ввода сообщения),
+   * а не внутри него: иначе при подсказке над полем стрелка перечёркивала текст
+   * в поле. Для элементов вне блока цель — сам элемент.
+   */
+  function drawArrow(item, place, target, size, edge) {
     const arrow = item.node.firstChild;
     const path = arrow?.firstChild;
     if (!arrow || !path) return;
-    const anchorY = target.top + target.height / 2;
     const vertical = place.side === "above" || place.side === "below" || place.side === "voice";
     if (vertical) {
       const upward = place.side === "below";
-      const edge = upward ? target.bottom : target.top;
+      const border = upward ? edge.bottom : edge.top;
       const from = upward ? place.top : place.top + size.height;
-      const length = Math.max(18, Math.round(Math.abs(edge - from) - 6));
+      const length = Math.max(14, Math.round(Math.abs(border - from) - 6));
       arrow.setAttribute("viewBox", `0 0 32 ${length}`);
       arrow.style.width = "32px";
       arrow.style.height = `${length}px`;
-      arrow.style.left = `calc(var(--coach-anchor) - 16px)`;
+      arrow.style.left = "calc(var(--coach-anchor) - 16px)";
       arrow.style.top = upward ? `-${length + 6}px` : "calc(100% + 6px)";
       path.setAttribute(
         "d",
@@ -171,20 +174,19 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
       );
       return;
     }
-    const from = place.side === "right" ? place.left : place.left + size.width;
-    const edge = place.side === "right" ? target.right : target.left;
-    const length = Math.max(18, Math.round(Math.abs(edge - from) - 6));
-    const lineY = Math.round(Math.min(Math.max(anchorY - place.top, 16), Math.max(16, size.height - 16)));
+    const toRight = place.side === "right";
+    const border = toRight ? edge.right : edge.left;
+    const from = toRight ? place.left : place.left + size.width;
+    const length = Math.max(14, Math.round(Math.abs(border - from) - 6));
+    const lineY = Math.round(Math.min(Math.max(target.top + target.height / 2 - place.top, 16), Math.max(16, size.height - 16)));
     arrow.setAttribute("viewBox", `0 0 ${length} 32`);
     arrow.style.width = `${length}px`;
     arrow.style.height = "32px";
-    arrow.style.left = place.side === "right" ? `${-length - 6}px` : `calc(100% + 6px)`;
+    arrow.style.left = toRight ? `${-length - 6}px` : `calc(100% + 6px)`;
     arrow.style.top = `${lineY - 16}px`;
     path.setAttribute(
       "d",
-      place.side === "right"
-        ? `M${length - 2} 16H2m7-7-7 7 7 7`
-        : `M2 16H${length - 2}m-7-7 7 7-7 7`,
+      toRight ? `M${length - 2} 16H2m7-7-7 7 7 7` : `M2 16H${length - 2}m-7-7 7 7-7 7`,
     );
   }
 
@@ -218,7 +220,14 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
         node.style.left = `${place.left}px`;
         node.style.top = `${place.top}px`;
         node.style.setProperty("--coach-anchor", `${place.anchor}px`);
-        drawArrow(item, place, target, size);
+        // Подсказка стоит вне поля ввода сообщения — стрелка кончается на его краю,
+        // чтобы не перечёркивать текст внутри поля.
+        const outside = !container
+          || place.left + size.width <= container.left
+          || place.left >= container.right
+          || place.top + size.height <= container.top
+          || place.top >= container.bottom;
+        drawArrow(item, place, target, size, outside && container ? container : target);
       }
     });
   }
