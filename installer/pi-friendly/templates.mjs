@@ -27,6 +27,12 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { appBuilderPrompt } from './prompts.mjs';
 
+/**
+ * Адрес готового списка шаблонов на нашем сервере. Файл статический: правишь
+ * его на сервере — шаблоны обновляются у всех без выпуска новой версии.
+ */
+export const TEMPLATES_URL = process.env.PI_FRIENDLY_TEMPLATES_URL || 'https://aipipego.com/install/templates.json';
+
 export const templates = [
   {
     id: 'crm',
@@ -34,6 +40,7 @@ export const templates = [
     hint: 'Клиенты, заявки, этапы и отчёты',
     lead: 'Опишите, как вы работаете с клиентами. Задам пару вопросов с вариантами ответа, а затем соберу рабочую CRM: клиенты, сделки, этапы, задачи и показатели.',
     description: 'CRM для учёта клиентов: заявки, сделки, этапы работы и задачи. Нужно видеть, что происходит сейчас и что делать дальше.',
+    placeholder: 'Например: CRM для моей СТО — заявки, машины, мастера и этапы ремонта',
     kind: 'board',
     icon: 'agents',
     order: 10,
@@ -82,9 +89,10 @@ export function publicTemplates(list = templates) {
     name: item.name,
     hint: item.hint,
     lead: item.lead,
-    // Готовый пример описания задачи: интерфейс подставляет его в бриф,
-    // чтобы старт был одним нажатием, а не набором текста.
+    // Пример описания задачи и подсказка в поле ввода. Живут в шаблоне, а не
+    // в коде клиента: правится на сервере без выпуска новой версии.
     description: item.description || '',
+    placeholder: item.placeholder || '',
     kind: item.kind,
     icon: item.icon,
     popular: Boolean(item.popular),
@@ -95,6 +103,11 @@ export function publicTemplates(list = templates) {
       text: question.text,
       short: question.short,
       placeholder: question.placeholder || '',
+      // Вопросы с вариантами приходят с сервера целиком: модель для брифа
+      // тогда не нужна.
+      type: question.type || (question.options?.length ? 'single' : 'text'),
+      options: Array.isArray(question.options) ? question.options.slice(0, 5) : [],
+      allowOther: question.allowOther === undefined ? true : Boolean(question.allowOther),
     })),
     prompt: item.prompt,
   }));
@@ -163,6 +176,35 @@ export async function loadTemplates({ getConnection, cacheFile, fetcher = fetch,
       return loaded;
     } catch (error) {
       lastError = error;
+      // Роутер может ещё не отдавать шаблоны — берём список с нашего сервера.
+      try {
+        const headers = { Accept: 'application/json' };
+        if (cached?.etag) headers['If-None-Match'] = cached.etag;
+        const response = await fetcher(TEMPLATES_URL, {
+          headers,
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (response.status === 304 && cached?.templates?.length) {
+          loaded = cached.templates;
+          loadedSource = 'server';
+          loadedEtag = cached.etag || '';
+          return loaded;
+        }
+        if (response.ok) {
+          const data = await response.json();
+          const list = normalizeRemoteTemplates(data?.templates);
+          if (list.length) {
+            loaded = list;
+            loadedSource = 'server';
+            loadedSupported = true;
+            lastError = null;
+            loadedEtag = response.headers?.get?.('etag') || String(data?.version || '');
+            await writeTemplateCache(cacheFile, { etag: loadedEtag, savedAt: Date.now(), templates: list });
+            return loaded;
+          }
+        }
+      } catch {}
       if (cached?.templates?.length) {
         loaded = cached.templates;
         loadedSource = 'cache';
@@ -223,22 +265,36 @@ export function normalizeRemoteTemplates(raw) {
   for (const item of raw) {
     const id = String(item?.id || '').trim();
     const name = String(item?.name || '').trim();
-    const prompt = String(item?.prompt || '').trim();
-    if (!TEMPLATE_ID.test(id) || !name || !prompt) continue;
+    // Пустой prompt — норма: серверный шаблон может не нести инструкцию,
+    // и тогда работает та, что лежит в расширении.
+    const prompt = String(item?.prompt || '').trim() || appBuilderPrompt();
+    if (!TEMPLATE_ID.test(id) || !name) continue;
     const questions = (Array.isArray(item.questions) ? item.questions : [])
       .filter((question) => question && String(question.text || '').trim())
-      .map((question, index) => ({
-        id: String(question.id || 'q' + (index + 1)),
-        text: String(question.text).trim(),
-        short: String(question.short || question.text).trim().slice(0, 200),
-        placeholder: String(question.placeholder || ''),
-      }));
+      .map((question, index) => {
+        const options = (Array.isArray(question.options) ? question.options : [])
+          .map((option) => String(option || '').trim())
+          .filter(Boolean)
+          .slice(0, 5);
+        const type = ['single', 'multi', 'text'].includes(question.type) ? question.type : options.length ? 'single' : 'text';
+        return {
+          id: String(question.id || 'q' + (index + 1)),
+          text: String(question.text).trim(),
+          short: String(question.short || question.text).trim().slice(0, 200),
+          placeholder: String(question.placeholder || ''),
+          type: type === 'text' || options.length ? type : 'text',
+          options: type === 'text' ? [] : options,
+          allowOther: question.allowOther === undefined ? true : Boolean(question.allowOther),
+        };
+      });
     out.push({
       id,
       name,
       hint: String(item.hint || ''),
       lead: String(item.lead || ''),
+      // Текст для примера и подсказка поля ввода приезжают вместе с шаблоном.
       description: String(item.description || ''),
+      placeholder: String(item.placeholder || ''),
       kind: TEMPLATE_KINDS.has(item.kind) ? item.kind : 'board',
       icon: String(item.icon || 'file'),
       popular: Boolean(item.popular),

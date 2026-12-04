@@ -265,9 +265,19 @@ export function createTemplateFlow({
     const list_ = $('tpl-card-questions');
     list_.replaceChildren();
     const label = $('tpl-card-label');
-    if (template.interview) {
-      // Вопросы не зашиты в шаблон: их подбирает модель под конкретную задачу,
-      // поэтому список «что спрошу» здесь был бы обманом.
+    if (template.questions?.length) {
+      // Вопросы пришли с сервера вместе с шаблоном: показываем их как есть.
+      const count = template.questions.length;
+      $('tpl-card-count').textContent = questionsLabel(count);
+      if (label) label.hidden = false;
+      list_.hidden = false;
+      template.questions.forEach((question, index) => {
+        const li = el('li');
+        li.append(el('span', String(index + 1).padStart(2, '0'), 'num'), el('span', question.text));
+        list_.append(li);
+      });
+    } else if (template.interview) {
+      // Вопросов нет — их подберёт модель под описание задачи.
       $('tpl-card-count').textContent = 'Вопросы подберу под задачу';
       if (label) label.hidden = true;
       list_.hidden = true;

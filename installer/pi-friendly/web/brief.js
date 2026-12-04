@@ -96,10 +96,17 @@ export function createInterviewFlow({
     $('interview-error').textContent = error;
   }
 
-  /** Пример описания: человек может согласиться с ним одним нажатием и не печатать. */
+  /** Пример описания живёт в шаблоне и показывается подсказкой в поле ввода. */
   function starterDescription() {
-    const text = String(template?.description || template?.lead || '').trim();
-    return text;
+    return String(template?.description || '').trim();
+  }
+
+  /** Подсказка в поле: свой текст шаблона или общий пример. */
+  function descriptionPlaceholder() {
+    return (
+      String(template?.placeholder || '').trim() ||
+      'Например: CRM для моей СТО — заявки, машины, мастера и этапы ремонта'
+    );
   }
 
   function renderDescribe() {
@@ -107,7 +114,7 @@ export function createInterviewFlow({
     const area = el('textarea', null, 'interview-input');
     area.id = 'interview-description';
     area.rows = 4;
-    area.placeholder = 'Например: CRM для моей СТО — заявки, машины, мастера и этапы ремонта';
+    area.placeholder = descriptionPlaceholder();
     area.value = description;
     area.setAttribute('aria-label', 'Описание задачи');
     area.oninput = () => {
@@ -259,7 +266,36 @@ export function createInterviewFlow({
 
   /* ---------------- шаги ---------------- */
 
+  /** Готовые вопросы шаблона с вариантами ответа: модель для них не нужна. */
+  function templateQuestions() {
+    const list = Array.isArray(template?.questions) ? template.questions : [];
+    const usable = list.filter(
+      (question) => question && String(question.text || '').trim() && (question.type === 'text' || (question.options || []).length >= 2),
+    );
+    return usable.slice(0, 5).map((question, index) => ({
+      id: String(question.id || 'q' + (index + 1)),
+      text: String(question.text).trim(),
+      type: question.type === 'text' ? 'text' : (question.options || []).length ? question.type || 'single' : 'text',
+      options: question.type === 'text' ? [] : (question.options || []).slice(0, 5),
+      placeholder: String(question.placeholder || ''),
+      allowOther: question.allowOther === undefined ? true : Boolean(question.allowOther),
+    }));
+  }
+
   async function ask() {
+    // В шаблоне уже есть проверенные вопросы с вариантами — показываем их
+    // сразу: без запроса к модели, без ожидания и без «странных» формулировок.
+    const prepared = templateQuestions();
+    if (prepared.length) {
+      plan = { questions: prepared };
+      cursor = 0;
+      resetValues();
+      error = '';
+      note = '';
+      phase = 'questions';
+      render();
+      return;
+    }
     phase = 'thinking';
     error = '';
     note = '';
@@ -298,6 +334,9 @@ export function createInterviewFlow({
     if (busy) return;
     const area = $('interview-description');
     if (area) description = area.value;
+    // Поле пустое — работаем по примеру из подсказки: человеку достаточно
+    // нажать «Дальше», но пример не выглядит как уже написанный текст.
+    if (!description.trim()) description = starterDescription();
     if (!description.trim()) {
       error = 'Опишите задачу хотя бы одним предложением.';
       render();
@@ -382,6 +421,7 @@ export function createInterviewFlow({
   async function startWithoutQuestions() {
     const area = $('interview-description');
     if (area) description = area.value;
+    if (!description.trim()) description = starterDescription();
     if (!description.trim()) {
       error = 'Опишите задачу хотя бы одним предложением.';
       render();
@@ -439,9 +479,10 @@ export function createInterviewFlow({
   function open(nextTemplate) {
     template = nextTemplate || template;
     phase = 'describe';
-    // Описание подставляем готовым примером: так старт — это одно нажатие «Дальше»,
-    // а не набор текста. Его можно изменить, если хочется сказать точнее.
-    description = starterDescription();
+    // Поле пустое: пример из шаблона показывается подсказкой внутри поля.
+    // Если человек ничего не напишет, «Дальше» возьмёт этот пример как описание,
+    // поэтому старт всё равно остаётся одним нажатием.
+    description = '';
     answers = [];
     asked = [];
     plan = null;
