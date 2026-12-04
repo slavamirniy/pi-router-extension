@@ -32,6 +32,8 @@ export function createInterviewFlow({
   let phase = 'describe';
   let description = '';
   let plan = null;
+  // Вопросы показываются по одному: cursor — номер текущего в блоке.
+  let cursor = 0;
   // Заданные вопросы: отсекают повторы, если модель всё же вернула тот же вопрос.
   let asked = [];
   let answers = [];
@@ -60,9 +62,6 @@ export function createInterviewFlow({
     } else {
       values.set(id, String(value ?? ''));
     }
-    // Счётчик ответов на кнопке — единственная обратная связь, которая нужна:
-    // человек видит, что его выбор учли.
-    updateProgress();
   }
 
   function collectAnswers() {
@@ -79,14 +78,6 @@ export function createInterviewFlow({
   function answeredCount() {
     if (phase !== 'questions') return 0;
     return collectAnswers().length;
-  }
-
-  function updateProgress() {
-    if (phase !== 'questions') return;
-    const total = plan?.questions?.length || 0;
-    const done = answeredCount();
-    const step = $('interview-step');
-    if (step) step.textContent = done ? `Выбрано ${done} из ${total}` : `Вопросов: ${total}`;
   }
 
   /* ---------------- отрисовка ---------------- */
@@ -221,22 +212,28 @@ export function createInterviewFlow({
     return typeof current === 'string' && current && !options.includes(current) ? current : '';
   }
 
-  /** Весь блок сразу на одном экране: пять вопросов — один взгляд и один клик. */
+  /**
+   * Один вопрос за раз. Пять вопросов списком приходилось листать вниз, поэтому
+   * блок листается кнопкой «Дальше»: на экране всегда один вопрос и его варианты.
+   */
   function renderQuestions() {
     const total = plan?.questions?.length || 0;
-    if (!total) {
+    const question = plan?.questions?.[cursor];
+    if (!total || !question) {
       phase = 'describe';
       render();
       return;
     }
-    setHead('Осталось несколько вопросов', 'Выберите подходящие варианты — можно несколько. Свой вариант тоже подойдёт.', '');
-    const wrap = el('div', null, 'interview-questions');
-    for (const question of plan.questions) wrap.append(renderQuestion(question));
-    body().replaceChildren(wrap);
+    setHead(
+      'Осталось несколько вопросов',
+      'Выберите подходящий вариант — свой тоже подойдёт.',
+      `Вопрос ${cursor + 1} из ${total}`,
+    );
+    body().replaceChildren(renderQuestion(question));
     $('interview-back').hidden = false;
-    $('interview-back').textContent = 'Изменить описание';
-    $('interview-next').textContent = 'Начать работу';
-    updateProgress();
+    $('interview-back').textContent = cursor === 0 ? 'Изменить описание' : 'Назад';
+    $('interview-next').textContent = cursor === total - 1 ? 'Начать работу' : 'Дальше';
+    $('interview-skip').hidden = !description.trim();
   }
 
   function renderThinking() {
@@ -282,6 +279,7 @@ export function createInterviewFlow({
         return;
       }
       plan = { questions };
+      cursor = 0;
       resetValues();
       phase = 'questions';
       note = data?.note || '';
@@ -386,9 +384,16 @@ export function createInterviewFlow({
 
   function back() {
     if (busy || phase === 'thinking') return;
+    if (phase === 'questions' && cursor > 0) {
+      cursor -= 1;
+      error = '';
+      render();
+      return;
+    }
     if (phase === 'questions') {
-      // Возвращаемся к описанию: его можно уточнить и подобрать вопросы заново.
-      // Список заданных вопросов очищаем — по новому описанию они не повторы.
+      // С первого вопроса — назад к описанию: его можно уточнить и подобрать
+      // вопросы заново. Список заданных вопросов очищаем: по новому описанию
+      // это уже не повторы.
       phase = 'describe';
       plan = null;
       answers = [];
@@ -404,12 +409,20 @@ export function createInterviewFlow({
   function next() {
     if (busy) return undefined;
     if (phase === 'describe') return submitDescribe();
-    if (phase === 'questions') return submitAnswers();
+    if (phase === 'questions') return stepForward();
     return undefined;
   }
 
-  /** Совместимость с прежним именем шага: блок больше не листается по одному вопросу. */
+  /** Следующий вопрос в блоке; на последнем — собираем ответы и начинаем работу. */
   function stepForward() {
+    if (busy || phase !== 'questions') return undefined;
+    const total = plan?.questions?.length || 0;
+    if (cursor < total - 1) {
+      cursor += 1;
+      error = '';
+      render();
+      return undefined;
+    }
     return submitAnswers();
   }
 
@@ -424,6 +437,7 @@ export function createInterviewFlow({
     answers = [];
     asked = [];
     plan = null;
+    cursor = 0;
     values = new Map();
     note = '';
     error = '';
@@ -475,6 +489,9 @@ export function createInterviewFlow({
     submitAnswers,
     setValue,
     stepForward,
+    get cursor() {
+      return cursor;
+    },
     get asked() {
       return asked;
     },
