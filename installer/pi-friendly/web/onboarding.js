@@ -1,6 +1,85 @@
 // Contextual instructions use real input, recording and request state.
 export const voiceIsAvailable = (phase) => ["ready", "starting", "recording", "transcribing"].includes(phase);
 
+// Подсказка стоит рядом с элементом, а не поверх него. Отступ небольшой: прежние
+// 78 пикселей при узком окне выталкивали её на заголовок страницы.
+export const COACH_GAP = 20;
+/** Поля экрана, в которые подсказка не должна выезжать. */
+export const COACH_MARGIN = 12;
+
+const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+
+function overlaps(a, b) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+/**
+ * Куда поставить подсказку. Сначала сбоку от элемента — там она не мешает читать
+ * форму. Если сбоку места нет, подсказка может встать над или под целым блоком
+ * (`container`, например полем ввода сообщения), но никогда — поверх самого
+ * элемента, поверх соседних кнопок и за краем экрана. Если места нет совсем,
+ * возвращается null: лучше без подсказки, чем текст, наложенный на заголовок.
+ */
+export function coachPlacement(target, size, viewport, preferred = "right", container = null, allowVertical = false) {
+  const width = Math.max(1, Number(size?.width) || 224);
+  const height = Math.max(1, Number(size?.height) || 50);
+  const maxLeft = Math.max(COACH_MARGIN, viewport.width - width - COACH_MARGIN);
+  const maxTop = Math.max(COACH_MARGIN, viewport.height - height - COACH_MARGIN);
+  const centered = clamp(target.top + target.height / 2 - height / 2, COACH_MARGIN, maxTop);
+  const sideTop = centered;
+  const anchoredLeft = clamp(target.left + target.width / 2 - width / 2, COACH_MARGIN, maxLeft);
+  const box = container || target;
+  const candidates = {
+    left: { left: target.left - COACH_GAP - width, top: sideTop },
+    right: { left: target.right + COACH_GAP, top: sideTop },
+    below: { left: anchoredLeft, top: box.bottom + COACH_GAP },
+    above: { left: anchoredLeft, top: box.top - COACH_GAP - height },
+    voice: {
+      left: clamp(target.right - width, COACH_MARGIN, maxLeft),
+      top: box.top - COACH_GAP - height,
+    },
+  };
+  // Порядок перебора: желаемая сторона, затем остальные. Вертикальные варианты
+  // разрешены только там, где известен весь блок (поле ввода сообщения): у формы
+  // подсказка сверху или снизу ложится на соседнюю кнопку, поэтому в этом случае
+  // лучше её не показывать вовсе.
+  const orders = {
+    right: ["right", "left", "below", "above"],
+    left: ["left", "right", "below", "above"],
+    above: ["above", "right", "left", "below"],
+    below: ["below", "right", "left", "above"],
+    voice: ["voice", "above", "below", "right", "left"],
+  };
+  const vertical = new Set(["above", "below", "voice"]);
+  const order = (orders[preferred] || orders.right).filter((side) => allowVertical || !vertical.has(side));
+  const blocks = [
+    { left: target.left - 6, right: target.right + 6, top: target.top - 6, bottom: target.bottom + 6 },
+  ];
+  // Подсказка над или под блоком не должна задевать сам блок целиком: иначе на
+  // узком экране она ложится на соседнюю кнопку «Создать проект».
+  if (container) blocks.push({ left: container.left - 6, right: container.right + 6, top: container.top - 6, bottom: container.bottom + 6 });
+  const fits = (candidate) => {
+    if (!candidate) return false;
+    if (candidate.left < COACH_MARGIN || candidate.top < COACH_MARGIN) return false;
+    if (candidate.left + width > viewport.width - COACH_MARGIN) return false;
+    if (candidate.top + height > viewport.height - COACH_MARGIN) return false;
+    const rect = { left: candidate.left, right: candidate.left + width, top: candidate.top, bottom: candidate.top + height };
+    return !blocks.some((block) => overlaps(rect, block));
+  };
+  for (const side of order) {
+    const candidate = candidates[side];
+    if (!fits(candidate)) continue;
+    return {
+      side,
+      left: Math.round(candidate.left),
+      top: Math.round(candidate.top),
+      // Куда показывает стрелка: середина элемента в координатах подсказки.
+      anchor: Math.round(clamp(target.left + target.width / 2 - candidate.left, 16, Math.max(16, width - 16))),
+    };
+  }
+  return null;
+}
+
 export function createOnboarding({ document, window, icon, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const hints = new Map();
   const chats = new Map();
@@ -69,77 +148,77 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
     item.node.setAttribute("aria-hidden", "true");
   }
 
+  /** Стрелка от подсказки к элементу: длина ровно до края элемента. */
+  function drawArrow(item, place, target, size) {
+    const arrow = item.node.firstChild;
+    const path = arrow?.firstChild;
+    if (!arrow || !path) return;
+    const anchorY = target.top + target.height / 2;
+    const vertical = place.side === "above" || place.side === "below" || place.side === "voice";
+    if (vertical) {
+      const upward = place.side === "below";
+      const edge = upward ? target.bottom : target.top;
+      const from = upward ? place.top : place.top + size.height;
+      const length = Math.max(18, Math.round(Math.abs(edge - from) - 6));
+      arrow.setAttribute("viewBox", `0 0 32 ${length}`);
+      arrow.style.width = "32px";
+      arrow.style.height = `${length}px`;
+      arrow.style.left = `calc(var(--coach-anchor) - 16px)`;
+      arrow.style.top = upward ? `-${length + 6}px` : "calc(100% + 6px)";
+      path.setAttribute(
+        "d",
+        upward ? `M16 ${length - 2}V3m-6 6 6-6 6 6` : `M16 2V${length - 3}m-6-6 6 6 6-6`,
+      );
+      return;
+    }
+    const from = place.side === "right" ? place.left : place.left + size.width;
+    const edge = place.side === "right" ? target.right : target.left;
+    const length = Math.max(18, Math.round(Math.abs(edge - from) - 6));
+    const lineY = Math.round(Math.min(Math.max(anchorY - place.top, 16), Math.max(16, size.height - 16)));
+    arrow.setAttribute("viewBox", `0 0 ${length} 32`);
+    arrow.style.width = `${length}px`;
+    arrow.style.height = "32px";
+    arrow.style.left = place.side === "right" ? `${-length - 6}px` : `calc(100% + 6px)`;
+    arrow.style.top = `${lineY - 16}px`;
+    path.setAttribute(
+      "d",
+      place.side === "right"
+        ? `M${length - 2} 16H2m7-7-7 7 7 7`
+        : `M2 16H${length - 2}m-7-7 7 7-7 7`,
+    );
+  }
+
   function positionSoon() {
     if (positionFrame) return;
     positionFrame = window.requestAnimationFrame(() => {
       positionFrame = null;
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
       for (const item of hints.values()) {
         if (!item.node.classList.contains("is-visible")) continue;
         if (!item.target?.isConnected) { item.node.classList.remove("is-visible"); continue; }
-        const r = item.target.getBoundingClientRect();
-        const symbol = item.id === "voice" ? item.target.querySelector?.("svg") : null;
-        const anchor = symbol?.getBoundingClientRect() || r;
-        const frame = context.wizard && item.id === "voice" ? item.target.closest(".onboarding-prompt-wrap") : null;
-        const edge = Math.max(r.right, frame?.getBoundingClientRect().right || r.right);
+        const target = item.target.getBoundingClientRect();
         const node = item.node;
-        const gap = 78;
-        let side = item.side;
+        // Ширину задаём до измерения: от неё зависит, влезет ли подсказка сбоку.
         node.style.width = item.id === "draft" ? "180px" : "224px";
-        if (side === "right") {
-          const available = window.innerWidth - 16 - edge - gap;
-          if (available >= 164 && available < 224) node.style.width = `${available}px`;
+        const size = { width: node.offsetWidth || 224, height: node.offsetHeight || 50 };
+        // Подсказки в чате живут у поля ввода сообщения и считаются от него,
+        // чтобы не оказаться поверх кнопок отправки.
+        const wrap = item.target.closest?.(".composer-wrap");
+        const container = wrap && wrap !== item.target ? wrap.getBoundingClientRect() : null;
+        const place = coachPlacement(target, size, viewport, item.side, container, Boolean(container));
+        if (!place) {
+          // Места нет ни сбоку, ни снизу, ни сверху — подсказка не показывается,
+          // иначе её текст ложится на заголовок страницы. На следующем кадре
+          // (после resize или смены экрана) она появится снова.
+          node.classList.remove("is-visible");
+          node.setAttribute("aria-hidden", "true");
+          continue;
         }
-        const width = node.offsetWidth;
-        const height = node.offsetHeight;
-        if (side === "right" && edge + gap + width > window.innerWidth - 16) side = "above";
-        if (side === "left" && r.left - gap - width < 16) side = "above";
-        const anchorY = item.id === "draft" ? r.top + Math.min(28, r.height / 2) : anchor.top + anchor.height / 2;
-        let left = edge + gap, top = anchorY - (item.id === "voice" ? 14 : 11);
-        if (side === "left") left = r.left - gap - width;
-        if (side === "above") {
-          left = r.left;
-          top = r.top - height - gap;
-        } else if (side === "voice") {
-          const composer = $("composer").getBoundingClientRect();
-          left = r.right - width;
-          const draftVisible = hints.get("draft")?.node.classList.contains("is-visible");
-          top = composer.top - height - gap - (draftVisible && composer.width < 540 ? 70 : 0);
-        } else if (side === "below") {
-          left = r.right - width;
-          top = r.bottom + gap;
-        }
-        left = Math.max(16, Math.min(left, window.innerWidth - width - 16));
-        top = Math.max(16, Math.min(top, window.innerHeight - height - 12));
-        node.dataset.side = side;
-        node.style.left = `${left}px`;
-        node.style.top = `${top}px`;
-        node.style.setProperty("--coach-anchor", `${Math.max(16, Math.min(width - 16, r.left + r.width / 2 - left))}px`);
-        const arrow = node.firstChild;
-        const path = arrow.firstChild;
-        if (side === "right" || side === "left") {
-          const length = side === "right" ? left - edge - 26 : r.left - left - width - 26;
-          arrow.setAttribute("viewBox", `0 0 ${length} 32`);
-          arrow.style.width = `${length}px`;
-          arrow.style.height = "32px";
-          arrow.style.left = side === "right" ? `${-length - 12}px` : `${width + 12}px`;
-          arrow.style.top = `${anchorY - top - 16}px`;
-          path.setAttribute("d", side === "right" ? `M${length - 2} 16H2m7-7-7 7 7 7` : `M2 16H${length - 2}m-7-7 7 7-7 7`);
-        } else if (side === "above" || side === "voice") {
-          const length = Math.max(24, r.top - top - height - 18);
-          arrow.setAttribute("viewBox", `0 0 32 ${length}`);
-          arrow.style.width = "32px";
-          arrow.style.height = `${length}px`;
-          arrow.style.left = "calc(var(--coach-anchor) - 16px)";
-          arrow.style.top = "calc(100% + 10px)";
-          path.setAttribute("d", `M16 2V${length - 3}m-6-6 6 6 6-6`);
-        } else {
-          arrow.setAttribute("viewBox", "0 0 32 32");
-          arrow.style.width = "32px";
-          arrow.style.height = "32px";
-          arrow.style.left = "calc(var(--coach-anchor) - 16px)";
-          arrow.style.top = "-38px";
-          path.setAttribute("d", side === "below" ? "M16 30V3m-6 6 6-6 6 6" : "M29 16H4m7-7-7 7 7 7");
-        }
+        node.dataset.side = place.side;
+        node.style.left = `${place.left}px`;
+        node.style.top = `${place.top}px`;
+        node.style.setProperty("--coach-anchor", `${place.anchor}px`);
+        drawArrow(item, place, target, size);
       }
     });
   }

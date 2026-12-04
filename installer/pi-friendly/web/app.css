@@ -2985,7 +2985,10 @@ dialog p {
 .image-gallery-open {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  /* Высота поля ввода приходит из --composer-h: при любом масштабе и любой
+     высоте композера кнопка остаётся в правом нижнем углу, а не уезжает
+     в середину экрана, как это делала прежняя пара жёстких медиазапросов. */
+  bottom: max(20px, calc(var(--composer-h, 0px) + 14px));
   z-index: 18;
   display: grid;
   place-items: center;
@@ -3505,10 +3508,10 @@ button.image-job-visual { cursor: pointer; }
   flex: none;
 }
 @media (max-width: 1320px) {
-  .image-gallery-open { right: 16px; bottom: 176px; }
+  .image-gallery-open { right: 16px; }
 }
 @media (max-width: 760px) {
-  .image-gallery-open { right: 12px; bottom: 160px; }
+  .image-gallery-open { right: 12px; }
   .studio-row { grid-template-columns: 1fr; }
   .image-jobs { grid-template-columns: 1fr; }
   .gallery-cards { grid-template-columns: repeat(auto-fill,minmax(140px,1fr)); }
