@@ -341,7 +341,15 @@ export function createInterviewFlow({
         text = '';
       }
       if (!text.trim()) text = fallbackPrompt(withAnswers);
-      await onStart({ template, prompt: text, description, answers: withAnswers ? [...answers] : [] });
+      // onProjectReady закрывает окно, как только чат появился на экране:
+      // ждать запуска процесса pi здесь незачем.
+      await onStart({
+        template,
+        prompt: text,
+        description,
+        answers: withAnswers ? [...answers] : [],
+        onProjectReady: close,
+      });
       close();
     } catch (failure) {
       error = failure?.message || 'Не удалось начать работу.';

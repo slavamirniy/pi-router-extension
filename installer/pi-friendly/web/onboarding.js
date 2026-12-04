@@ -251,8 +251,10 @@ export function createOnboarding({ document, window, icon, setTimer = setTimeout
 
   function refreshChat() {
     const current = chat();
-    const active = context.page === "chat" && current && !current.submitted && !context.hasMessages &&
-      !context.busy && !context.loading && !context.readOnly && context.connected && !context.imageOpen;
+    // ready !== false: пока чат открывается, стрелки не показываем.
+    const active = context.page === "chat" && context.ready !== false && current && !current.submitted &&
+      !context.hasMessages && !context.busy && !context.loading && !context.readOnly &&
+      context.connected && !context.imageOpen;
     const text = $("draft")?.value.trim();
     const phase = context.voicePhase;
     const voiceBusy = ["starting", "recording", "transcribing"].includes(phase) && context.voiceTarget !== "panel";

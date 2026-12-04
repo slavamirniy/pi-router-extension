@@ -583,7 +583,7 @@ function showOnboardingName(first = false) {
  * Создаёт проект по шаблону и отправляет задачу в его чат.
  * Используется и статическим брифом, и брифом с вопросами от модели.
  */
-async function startTemplateProject({ template, prompt }) {
+async function startTemplateProject({ template, prompt, onProjectReady }) {
 
   // fast: проект и чат открываются сразу, готовность модели ждём отдельно.
   const created = await api("create-project", { name: template.name, template: template.id, fast: true }, 90000);
@@ -592,6 +592,9 @@ async function startTemplateProject({ template, prompt }) {
   page = "chat";
   renderRoute();
   hideOnboarding();
+  // Чат уже на экране — окно брифа можно закрывать, не дожидаясь, пока
+  // поднимется процесс pi: иначе пользователь смотрит на спиннер вместо чата.
+  onProjectReady?.();
   void loadCatalog().catch(() => {});
   const chat = created.active?.id;
   if (prompt && chat && await waitForChatReady(chat) && canQueue()) {
@@ -800,7 +803,7 @@ async function onboardingEnterProject(projectName, prompt) {
   onboarding.projectLoading(true);
   projectCreationInFlight = true;
   let creationTimer;
-  const minimumLoading = new Promise(resolve => { creationTimer = setTimeout(resolve, 5000); });
+  const minimumLoading = new Promise(resolve => { creationTimer = setTimeout(resolve, 600); });
   $("onboarding-create").classList.add("is-loading");
   $("onboarding-create").setAttribute("aria-busy", "true");
   $("onboarding-name-error").textContent = "";
@@ -814,12 +817,13 @@ async function onboardingEnterProject(projectName, prompt) {
     renderRoute();
     await loadCatalog().catch(() => {});
     onboardingProject = created.active?.projectId || null;
+    // Промежуточного экрана «Что будем создавать?» больше нет: это тот же
+    // композер, что и в чате. Сразу открываем чат и ставим курсор в поле ввода.
     if (prompt && String(prompt).trim()) {
       await sendOnboardingPrompt(prompt);
     } else {
-      showOnboardingStep("prompt");
-      renderOnboardingModel();
-      loadModels();
+      hideOnboarding();
+      setTimeout(() => $("draft").focus(), 60);
     }
   } catch (error) {
     $("onboarding-name-error").textContent = error.message || "Не удалось создать проект.";
@@ -2522,7 +2526,7 @@ function renderCreatePage() {
     onboarding.projectLoading(true);
     projectCreationInFlight = true;
     let creationTimer;
-    const minimumLoading = new Promise((resolve) => { creationTimer = setTimeout(resolve, 5000); });
+    const minimumLoading = new Promise((resolve) => { creationTimer = setTimeout(resolve, 600); });
     run("Создаю проект…", async () => {
       const [next] = await Promise.all([
         api("create-project", { name: input.value, fast: true }, 45000),
@@ -4575,6 +4579,9 @@ function updateOnboarding() {
   onboarding.update({
     page: wizardName ? "create" : wizardPrompt ? "chat" : wizard ? "welcome" : page,
     chatId: state.active?.id, busy: Boolean(state.busy), loading: Boolean(state.loading || pending),
+    // Пока чат открывается (скелетон «Открываю чат…»), подсказки не показываем:
+    // иначе стрелки висят над пустым экраном, будто чат уже загрузился.
+    ready: state.ready === true,
     connected, readOnly: Boolean(state.active?.readOnly),
     hasMessages: !wizardPrompt && Boolean(state.messages?.some((message) => message.role === "user")),
     voicePhase: state.voice?.phase, voiceTarget: wizardPrompt ? "chat" : imagePanelOpen ? voiceTarget : "chat",
