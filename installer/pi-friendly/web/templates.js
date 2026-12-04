@@ -285,7 +285,7 @@ export function createTemplateFlow({
     const preview = $('tpl-card-preview');
     preview.replaceChildren(thumb(template.kind));
     const start = $('tpl-card-start');
-    start.textContent = template.interview ? 'Описать задачу' : 'Начать';
+    start.textContent = 'Начать';
     start.disabled = false;
   }
 

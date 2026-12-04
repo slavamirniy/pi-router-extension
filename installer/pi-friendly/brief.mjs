@@ -8,9 +8,10 @@
  */
 import { interviewPrompt } from './prompts.mjs';
 
-// Два круга — это уже 6–10 вопросов при 3–5 в блоке. Больше не нужно:
-// длинный опрос утомляет, а лишние вопросы повторяют друг друга.
-export const MAX_ROUNDS = 2;
+// Один круг: пользователь отвечает на 4–5 вопросов с вариантами и сразу уходит в работу.
+// Второй круг — это ещё один запрос к модели и ещё один экран ожидания: чаще всего он
+// нужен только для вопросов, которые повторяют первый блок.
+export const MAX_ROUNDS = 1;
 export const MAX_QUESTIONS = 5;
 export const MAX_OPTIONS = 5;
 export const MAX_DESCRIPTION = 4000;
@@ -148,7 +149,8 @@ export function normalizeAnswers(list) {
 export function buildInterviewInput({ description = '', answers = [], asked = [], round = 0 } = {}) {
   const lines = [];
   const total = Math.min(MAX_ROUNDS, Math.max(1, Number(round) + 1));
-  lines.push('Круг вопросов: ' + total + ' из ' + MAX_ROUNDS + '.');
+  if (total === 1) lines.push('Это единственный блок вопросов: после ответов сразу начинается работа.');
+  else lines.push('Круг вопросов: ' + total + ' из ' + MAX_ROUNDS + '.');
   lines.push('');
   lines.push('Описание задачи от пользователя:');
   lines.push('<<<');
@@ -172,9 +174,9 @@ export function buildInterviewInput({ description = '', answers = [], asked = []
     askedList.forEach((text, index) => lines.push(index + 1 + '. ' + text));
   }
   lines.push('');
-  lines.push('В этом блоке не больше ' + MAX_QUESTIONS + ' вопросов.');
-  if (total >= MAX_ROUNDS) {
-    lines.push('Это последний блок. Если данных достаточно — верни status "ready" с пустым списком.');
+  lines.push('В этом блоке не больше ' + MAX_QUESTIONS + ' вопросов, и у каждого должны быть варианты ответа.');
+  if (round > 0) {
+    lines.push('Если данных достаточно — верни status "ready" с пустым списком.');
   }
   return lines.join('\n');
 }
@@ -201,7 +203,6 @@ export function buildBuildPrompt({ prompt = '', description = '', answers = [] }
   }
   lines.push('');
   lines.push('Опрос уже проведён через форму — не задавай эти вопросы повторно.');
-  lines.push('Сначала коротко перескажи, какое приложение понял, затем выполняй инструкцию.');
   lines.push('');
   lines.push('Начинай работу.');
   return lines.join('\n');

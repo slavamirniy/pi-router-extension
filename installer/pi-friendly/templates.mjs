@@ -13,6 +13,7 @@
  *  - name      — что получится («Сайт с формой заявки»);
  *  - hint      — одна строка под названием в плитке;
  *  - lead      — описание в карточке, 1–2 предложения;
+ *  - description — пример описания задачи для брифа (можно менять);
  *  - kind      — вид превью (site, shop, bot, game, board);
  *  - icon      — имя иконки для компактных списков;
  *  - questions — вопросы брифа: { id, text, short, placeholder };
@@ -31,7 +32,8 @@ export const templates = [
     id: 'crm',
     name: 'CRM-система',
     hint: 'Клиенты, заявки, этапы и отчёты',
-    lead: 'Опишите, как вы работаете с клиентами. Задам несколько вопросов по одному, а затем соберу рабочую CRM: клиенты, сделки, этапы, задачи и показатели.',
+    lead: 'Опишите, как вы работаете с клиентами. Задам пару вопросов с вариантами ответа, а затем соберу рабочую CRM: клиенты, сделки, этапы, задачи и показатели.',
+    description: 'CRM для учёта клиентов: заявки, сделки, этапы работы и задачи. Нужно видеть, что происходит сейчас и что делать дальше.',
     kind: 'board',
     icon: 'agents',
     order: 10,
@@ -80,6 +82,9 @@ export function publicTemplates(list = templates) {
     name: item.name,
     hint: item.hint,
     lead: item.lead,
+    // Готовый пример описания задачи: интерфейс подставляет его в бриф,
+    // чтобы старт был одним нажатием, а не набором текста.
+    description: item.description || '',
     kind: item.kind,
     icon: item.icon,
     popular: Boolean(item.popular),
@@ -233,6 +238,7 @@ export function normalizeRemoteTemplates(raw) {
       name,
       hint: String(item.hint || ''),
       lead: String(item.lead || ''),
+      description: String(item.description || ''),
       kind: TEMPLATE_KINDS.has(item.kind) ? item.kind : 'board',
       icon: String(item.icon || 'file'),
       popular: Boolean(item.popular),

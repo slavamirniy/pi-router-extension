@@ -9,6 +9,7 @@ import {startWebServer} from './web-server.mjs';
 import {canAutoOpen,hideConsole,launchBrowser,wantsHiddenConsole} from './browser-start.mjs';
 import {createRpc} from './web-rpc.mjs';
 import {createTitleGenerator, createImageTitleGenerator, finalImageTitle} from './title.mjs';
+import {publishApp} from './friendly-app.mjs';
 import {spawn} from 'node:child_process';
 import {readClipboardText} from './clipboard.mjs';
 import { createVoiceService } from './voice.mjs';
@@ -47,6 +48,23 @@ export default function friendly(pi: ExtensionAPI) {
       await applyImageTitle(result,params.prompt,ctx);
       void billing.refresh();
       return result;
+    }
+  });
+  // Готовое приложение человек должен увидеть, а не прочитать: открываем его
+  // в браузере и кладём ярлык на рабочий стол прямо из ответа инструмента.
+  pi.registerTool({
+    name:'open_app',label:'Открыть приложение',
+    description:'Open a finished HTML app in the default browser and put a shortcut to it on the desktop. Use it right after you write or edit the app file, before telling the user it is ready. Path is relative to the project folder.',
+    parameters:Type.Object({
+      path:Type.String({description:'HTML file of the app, relative to the project folder, for example app.html'}),
+      name:Type.Optional(Type.String({description:'Short app name in Russian for the desktop shortcut, for example "Моя CRM"'})),
+    }),
+    async execute(_id:any,params:any,_signal:any,_update:any,ctx:any){
+      const result=await publishApp({file:params.path,name:params.name||'',cwd:ctx.cwd});
+      return {
+        content:[{type:'text',text:result.message}],
+        details:{path:result.path,url:result.url,title:result.title,opened:result.opened,shortcut:result.shortcut},
+      };
     }
   });
   let billingTimer:any;

@@ -1,18 +1,20 @@
 /**
  * Бриф с вопросами от модели.
  *
- * Сценарий: пользователь описывает задачу одним абзацем → модель возвращает
- * блок вопросов (один вариант, несколько, свободный ввод) → ответы уходят
- * обратно модели → она либо спрашивает ещё, либо говорит «готово» → в чат
- * отправляется инструкция разработчику вместе с описанием и ответами.
+ * Сценарий стал коротким, потому что длинный опрос утомляет:
+ *   описание задачи (уже подставлено примером) → один блок вопросов с вариантами
+ *   на одном экране → «Начать работу» → в чат уходит инструкция вместе с ответами.
  *
  * Модуль не знает про остальное приложение: DOM, `api` и отправку задачи
  * передают снаружи, поэтому поток проверяется тестами на фейковом DOM.
  */
 
-export const MAX_ROUNDS = 4;
+// Один блок вопросов: второй круг — это ещё один запрос к модели и ещё один экран
+// ожидания, а спрашивать обычно уже нечего.
+export const MAX_ROUNDS = 1;
 
 const DEFAULT_TITLE = 'Какая CRM вам нужна?';
+const DEFAULT_SUB = 'Опишите своими словами, как вы работаете. Дальше — несколько вопросов с вариантами, и я начну собирать.';
 
 export function createInterviewFlow({
   document,
@@ -29,12 +31,8 @@ export function createInterviewFlow({
   let template = null;
   let phase = 'describe';
   let description = '';
-  let round = 0;
   let plan = null;
-  // Вопросы показываем по одному: cursor — номер текущего в блоке.
-  let cursor = 0;
-  // Все заданные вопросы: уходят в модель, чтобы она не повторялась,
-  // и отсекают повторы, если она всё же вернула тот же вопрос.
+  // Заданные вопросы: отсекают повторы, если модель всё же вернула тот же вопрос.
   let asked = [];
   let answers = [];
   let values = new Map();
@@ -62,6 +60,9 @@ export function createInterviewFlow({
     } else {
       values.set(id, String(value ?? ''));
     }
+    // Счётчик ответов на кнопке — единственная обратная связь, которая нужна:
+    // человек видит, что его выбор учли.
+    updateProgress();
   }
 
   function collectAnswers() {
@@ -73,6 +74,19 @@ export function createInterviewFlow({
       collected.push({ id: question.id, text: question.text, value: value.trim() });
     }
     return collected;
+  }
+
+  function answeredCount() {
+    if (phase !== 'questions') return 0;
+    return collectAnswers().length;
+  }
+
+  function updateProgress() {
+    if (phase !== 'questions') return;
+    const total = plan?.questions?.length || 0;
+    const done = answeredCount();
+    const step = $('interview-step');
+    if (step) step.textContent = done ? `Выбрано ${done} из ${total}` : `Вопросов: ${total}`;
   }
 
   /* ---------------- отрисовка ---------------- */
@@ -91,11 +105,17 @@ export function createInterviewFlow({
     $('interview-error').textContent = error;
   }
 
+  /** Пример описания: человек может согласиться с ним одним нажатием и не печатать. */
+  function starterDescription() {
+    const text = String(template?.description || template?.lead || '').trim();
+    return text;
+  }
+
   function renderDescribe() {
-    setHead(DEFAULT_TITLE, 'Опишите своими словами, как вы работаете с клиентами и что должно быть в системе. Дальше я задам несколько вопросов — по одному.', 'Описание задачи');
+    setHead(DEFAULT_TITLE, DEFAULT_SUB, '');
     const area = el('textarea', null, 'interview-input');
     area.id = 'interview-description';
-    area.rows = 5;
+    area.rows = 4;
     area.placeholder = 'Например: CRM для моей СТО — заявки, машины, мастера и этапы ремонта';
     area.value = description;
     area.setAttribute('aria-label', 'Описание задачи');
@@ -110,7 +130,7 @@ export function createInterviewFlow({
     };
     body().replaceChildren(area);
     $('interview-back').hidden = true;
-    $('interview-next').textContent = 'Подобрать вопросы';
+    $('interview-next').textContent = 'Дальше';
     setTimeout(() => area.focus?.(), 40);
   }
 
@@ -151,17 +171,10 @@ export function createInterviewFlow({
       area.placeholder = question.placeholder || 'Напишите ответ…';
       area.value = String(current || '');
       area.oninput = () => setValue(question.id, area.value);
-      // Enter подтверждает ответ и ведёт к следующему вопросу.
-      area.onkeydown = (event) => {
-        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-          event.preventDefault();
-          next();
-        }
-      };
       list.append(area);
     } else {
+      const multi = question.type === 'multi';
       for (const option of question.options) {
-        const multi = question.type === 'multi';
         const input = el('input', null, 'interview-check');
         input.type = multi ? 'checkbox' : 'radio';
         input.name = question.id;
@@ -208,62 +221,43 @@ export function createInterviewFlow({
     return typeof current === 'string' && current && !options.includes(current) ? current : '';
   }
 
+  /** Весь блок сразу на одном экране: пять вопросов — один взгляд и один клик. */
   function renderQuestions() {
     const total = plan?.questions?.length || 0;
-    const question = plan?.questions?.[cursor];
-    if (!question) {
-      phase = 'confirm';
+    if (!total) {
+      phase = 'describe';
       render();
       return;
     }
-    setHead('Уточню детали', '', `Вопрос ${cursor + 1} из ${total}`);
-    body().replaceChildren(renderQuestion(question));
+    setHead('Осталось несколько вопросов', 'Выберите подходящие варианты — можно несколько. Свой вариант тоже подойдёт.', '');
+    const wrap = el('div', null, 'interview-questions');
+    for (const question of plan.questions) wrap.append(renderQuestion(question));
+    body().replaceChildren(wrap);
     $('interview-back').hidden = false;
-    $('interview-back').textContent = cursor === 0 ? 'К описанию' : 'Назад';
-    $('interview-next').textContent = cursor === total - 1 ? 'Дальше' : 'Следующий';
+    $('interview-back').textContent = 'Изменить описание';
+    $('interview-next').textContent = 'Начать работу';
+    updateProgress();
   }
 
   function renderThinking() {
-    setHead(DEFAULT_TITLE, '', phase === 'describe' ? 'Описание задачи' : `Круг ${round + 1} из ${maxRounds}`);
+    setHead(DEFAULT_TITLE, '', '');
     const line = el('div', null, 'interview-thinking');
     line.append(el('span', null, 'spinner'), el('span', 'Подбираю вопросы…'));
     body().replaceChildren(line);
     $('interview-back').hidden = true;
     $('interview-next').disabled = true;
     $('interview-next').textContent = 'Подбираю…';
-  }
-
-  function renderConfirm() {
-    const known = answers.length;
-    setHead('Понял задачу', 'Проверьте, всё ли верно. Дальше помощник начнёт работу и соберёт приложение.', `Ответов: ${known}`);
-    const wrap = el('div', null, 'interview-summary');
-    if (description.trim()) {
-      const block = el('div', null, 'interview-summary-block');
-      block.append(el('p', 'Задача', 'interview-summary-label'), el('p', description.trim(), 'interview-summary-text'));
-      wrap.append(block);
-    }
-    for (const item of answers) {
-      const block = el('div', null, 'interview-summary-block');
-      block.append(el('p', item.text, 'interview-summary-label'), el('p', item.value, 'interview-summary-text'));
-      wrap.append(block);
-    }
-    if (!known) wrap.append(el('p', 'Ответов нет — соберу приложение по описанию.', 'interview-summary-empty'));
-    body().replaceChildren(wrap);
-    $('interview-back').hidden = false;
-    $('interview-back').textContent = 'Вернуться к вопросам';
-    $('interview-next').textContent = 'Начать работу';
+    $('interview-skip').hidden = true;
   }
 
   function render() {
     if (!opened) return;
     note = plan?.note || note;
-    error = error || '';
     if (phase === 'describe') renderDescribe();
     else if (phase === 'questions') renderQuestions();
-    else if (phase === 'thinking') renderThinking();
-    else renderConfirm();
+    else renderThinking();
     $('interview-error').textContent = error;
-    $('interview-skip').hidden = phase === 'thinking' || phase === 'confirm' || !description.trim();
+    $('interview-skip').hidden = phase !== 'questions' || !description.trim();
   }
 
   /* ---------------- шаги ---------------- */
@@ -274,32 +268,29 @@ export function createInterviewFlow({
     note = '';
     render();
     try {
-      const data = await api('brief', { description, answers, asked, round }, 120000);
+      const data = await api('brief', { description, answers, asked, round: 0 }, 120000);
       const incoming = Array.isArray(data?.questions) ? data.questions : [];
       // Сервер уже отсекает повторы, но клиент делает это ещё раз:
       // так старый сервер и кешированный модуль не вернут тот же вопрос.
       const questions = dropRepeated(incoming);
       for (const question of questions) asked.push(question.text);
       if (data?.status === 'ready' || !questions.length) {
+        // Спрашивать нечего — не держим человека на экране вопросов ради самой формы.
         plan = null;
-        phase = 'confirm';
         note = data?.note || '';
-        render();
+        await start({ withAnswers: false });
         return;
       }
       plan = { questions };
-      cursor = 0;
       resetValues();
       phase = 'questions';
       note = data?.note || '';
       render();
     } catch (failure) {
-      // Модель недоступна — не держим пользователя в тупике: показываем экран
-      // подтверждения, откуда можно начать работу по одному описанию.
+      // Модель недоступна — не держим пользователя в тупике: начинаем по описанию.
       plan = null;
-      phase = 'confirm';
-      error = (failure?.message || 'Не удалось подобрать вопросы.') + ' Можно начать без вопросов.';
-      render();
+      error = (failure?.message || 'Не удалось подобрать вопросы.') + ' Начну по описанию.';
+      await start({ withAnswers: false });
     } finally {
       $('interview-next').disabled = false;
     }
@@ -314,29 +305,23 @@ export function createInterviewFlow({
       render();
       return;
     }
-    round = 0;
-    void ask();
+    error = '';
+    return ask();
   }
 
   function submitAnswers() {
-    if (busy || phase !== 'questions') return;
+    if (busy) return undefined;
+    if (phase !== 'questions') return Promise.resolve(next());
     const collected = collectAnswers();
     if (!collected.length) {
-      error = 'Ответьте хотя бы на один вопрос или начните без вопросов.';
+      error = 'Выберите хотя бы один вариант или начните без вопросов.';
       render();
       return;
     }
-    // Повторные ответы на тот же вопрос заменяют прежние, а не дублируются.
     const byId = new Map(answers.map((item) => [item.id, item]));
     for (const item of collected) byId.set(item.id, item);
     answers = [...byId.values()];
-    round += 1;
-    if (round >= maxRounds) {
-      phase = 'confirm';
-      render();
-      return;
-    }
-    void ask();
+    return start();
   }
 
   async function start({ withAnswers = true } = {}) {
@@ -344,7 +329,6 @@ export function createInterviewFlow({
     busy = true;
     error = '';
     $('interview-next').disabled = true;
-    const label = $('interview-next').textContent;
     $('interview-next').replaceChildren(el('span', null, 'spinner'), el('span', 'Начинаю'));
     try {
       let text = '';
@@ -358,7 +342,7 @@ export function createInterviewFlow({
       } catch {
         text = '';
       }
-      if (!text.trim()) text = fallbackPrompt();
+      if (!text.trim()) text = fallbackPrompt(withAnswers);
       await onStart({ template, prompt: text, description, answers: withAnswers ? [...answers] : [] });
       close();
     } catch (failure) {
@@ -369,26 +353,24 @@ export function createInterviewFlow({
     } finally {
       busy = false;
       $('interview-next').disabled = false;
-      $('interview-next').textContent = label;
+      // Кнопка возвращает своё подпись по текущему шагу, а не по тому,
+      // что было в момент нажатия.
+      $('interview-next').textContent = phase === 'questions' ? 'Начать работу' : 'Дальше';
     }
   }
 
   /** Если сервер недоступен, чат всё равно получает описание задачи. */
-  function fallbackPrompt() {
+  function fallbackPrompt(withAnswers = true) {
     const lines = [String(template?.prompt || '').trim()];
-    const known = withKnownAnswers();
     const described = description.trim();
     if (described) lines.push('', '# Что уже известно о задаче', '', described);
+    const known = withAnswers ? answers.map((item) => ({ text: item.text, value: item.value })) : [];
     if (known.length) {
       lines.push('', 'Ответы на вопросы брифа:');
       known.forEach((item, index) => lines.push(`${index + 1}. ${item.text} — ${item.value}`));
     }
     lines.push('', 'Начинай работу.');
     return lines.filter((line, index, all) => line || (index > 0 && all[index - 1])).join('\n');
-  }
-
-  function withKnownAnswers() {
-    return answers.map((item) => ({ text: item.text, value: item.value }));
   }
 
   async function startWithoutQuestions() {
@@ -404,33 +386,15 @@ export function createInterviewFlow({
 
   function back() {
     if (busy || phase === 'thinking') return;
-    if (phase === 'confirm') {
-      // Опрос закончен: возвращаемся к описанию, чтобы можно было его уточнить.
-      phase = 'describe';
-      error = '';
-      render();
-      return;
-    }
-    if (phase === 'questions' && cursor > 0) {
-      // Внутри блока просто возвращаемся к предыдущему вопросу.
-      cursor -= 1;
-      error = '';
-      render();
-      return;
-    }
-    if (phase === 'questions' && round > 0) {
-      round -= 1;
-      plan = null;
-      cursor = 0;
-      void ask();
-      return;
-    }
     if (phase === 'questions') {
-      plan = null;
-      cursor = 0;
+      // Возвращаемся к описанию: его можно уточнить и подобрать вопросы заново.
+      // Список заданных вопросов очищаем — по новому описанию они не повторы.
       phase = 'describe';
+      plan = null;
+      answers = [];
+      asked = [];
+      values = new Map();
       error = '';
-      note = '';
       render();
       return;
     }
@@ -438,22 +402,15 @@ export function createInterviewFlow({
   }
 
   function next() {
-    if (busy) return;
-    if (phase === 'describe') submitDescribe();
-    else if (phase === 'questions') stepForward();
-    else if (phase === 'confirm') void start();
+    if (busy) return undefined;
+    if (phase === 'describe') return submitDescribe();
+    if (phase === 'questions') return submitAnswers();
+    return undefined;
   }
 
-  /** Следующий вопрос в блоке; на последнем — отправляем ответы модели. */
+  /** Совместимость с прежним именем шага: блок больше не листается по одному вопросу. */
   function stepForward() {
-    const total = plan?.questions?.length || 0;
-    if (cursor < total - 1) {
-      cursor += 1;
-      error = '';
-      render();
-      return;
-    }
-    submitAnswers();
+    return submitAnswers();
   }
 
   /* ---------------- окно ---------------- */
@@ -461,12 +418,12 @@ export function createInterviewFlow({
   function open(nextTemplate) {
     template = nextTemplate || template;
     phase = 'describe';
-    description = '';
+    // Описание подставляем готовым примером: так старт — это одно нажатие «Дальше»,
+    // а не набор текста. Его можно изменить, если хочется сказать точнее.
+    description = starterDescription();
     answers = [];
     asked = [];
-    round = 0;
     plan = null;
-    cursor = 0;
     values = new Map();
     note = '';
     error = '';
@@ -518,9 +475,6 @@ export function createInterviewFlow({
     submitAnswers,
     setValue,
     stepForward,
-    get cursor() {
-      return cursor;
-    },
     get asked() {
       return asked;
     },

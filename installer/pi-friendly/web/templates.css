@@ -541,7 +541,7 @@
 .interview-error:empty { display: none; }
 
 .interview-actions { display: flex; align-items: center; gap: 8px; }
-.interview-actions .tpl-btn { min-width: 118px; min-height: 42px; font-size: 14.5px; }
+.interview-actions .tpl-btn { min-width: 118px; min-height: 42px; font-size: 14.5px; white-space: nowrap; }
 .interview-gap { flex: 1; }
 .interview-skip {
   padding: 4px 0;
@@ -557,7 +557,10 @@
 @media (max-width: 620px) {
   .interview-card { padding: 20px 18px 16px; }
   .interview-card h2 { font-size: 22px; }
-  .interview-actions { flex-wrap: wrap; }
-  .interview-actions .tpl-btn { flex: 1 1 120px; }
+  /* На узком экране подписи не переносятся: кнопки идут в один ряд,
+     а «Начать без вопросов» уезжает под них, чтобы главная кнопка не ломалась. */
+  .interview-actions { flex-wrap: wrap; row-gap: 6px; }
+  .interview-actions .tpl-btn { flex: 0 1 auto; min-width: 0; padding: 0 14px; }
   .interview-gap { display: none; }
+  .interview-skip { order: 3; flex-basis: 100%; text-align: left; }
 }
