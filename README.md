@@ -120,3 +120,14 @@ npm test
 [revision]` по закоммиченному коммиту, руками файлы payload не правят. Версия Pi Friendly
 берётся из `package.json` того репозитория, номер AI DIY (`1.0.x`) — из `package.json` этого.
 
+Весь цикл одной командой (сборка payload, пин, бамп `1.0.x`, тег и подпись канала):
+
+```sh
+node installer/release.mjs /путь/к/pi-friendly          # + --dry-run, чтобы только показать план
+git push origin main && git push origin refs/tags/v<версия>
+```
+
+Ключ подписи берётся из `PI_UPDATE_SIGNING_KEY_FILE` или из `~/.secrets/pi-update-signing-key.pem`.
+Раскладка на конкретный сервер живёт в приватном deploy-репозитории и здесь не публикуется.
+
+
