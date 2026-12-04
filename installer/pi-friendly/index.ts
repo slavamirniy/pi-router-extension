@@ -9,7 +9,7 @@ import {startWebServer} from './web-server.mjs';
 import {canAutoOpen,hideConsole,launchBrowser,wantsHiddenConsole} from './browser-start.mjs';
 import {createRpc} from './web-rpc.mjs';
 import {createTitleGenerator, createImageTitleGenerator, finalImageTitle} from './title.mjs';
-import {publishApp} from './friendly-app.mjs';
+import {createShortcut, openAppFile} from './friendly-app.mjs';
 import {spawn} from 'node:child_process';
 import {readClipboardText} from './clipboard.mjs';
 import { createVoiceService } from './voice.mjs';
@@ -50,21 +50,31 @@ export default function friendly(pi: ExtensionAPI) {
       return result;
     }
   });
-  // Готовое приложение человек должен увидеть, а не прочитать: открываем его
-  // в браузере и кладём ярлык на рабочий стол прямо из ответа инструмента.
+  // Две отдельные операции вместо одной «сделай всё»: открыть приложение в браузере
+  // и положить ярлык на рабочий стол. Вызываются только по прямой просьбе —
+  // пользователя или инструкции задачи, — а не по собственной инициативе.
   pi.registerTool({
-    name:'open_app',label:'Открыть приложение',
-    description:'Open a finished HTML app in the default browser and put a shortcut to it on the desktop. Use it right after you write or edit the app file, before telling the user it is ready. Path is relative to the project folder.',
+    name:'open_in_browser',label:'Открыть в браузере',
+    description:'Open an HTML file of the built app in the default browser, in a new window. Call it only when the user asked to open or show the app, or when the task instructions say to open it. Path is relative to the project folder.',
     parameters:Type.Object({
-      path:Type.String({description:'HTML file of the app, relative to the project folder, for example app.html'}),
-      name:Type.Optional(Type.String({description:'Short app name in Russian for the desktop shortcut, for example "Моя CRM"'})),
+      path:Type.String({description:'HTML file to open, relative to the project folder, for example app.html'}),
     }),
     async execute(_id:any,params:any,_signal:any,_update:any,ctx:any){
-      const result=await publishApp({file:params.path,name:params.name||'',cwd:ctx.cwd});
-      return {
-        content:[{type:'text',text:result.message}],
-        details:{path:result.path,url:result.url,title:result.title,opened:result.opened,shortcut:result.shortcut},
-      };
+      const result=await openAppFile({file:params.path,cwd:ctx.cwd});
+      if(!result.opened)throw new Error(`Браузер не открыл файл: ${result.error}`);
+      return {content:[{type:'text',text:`Открыл в браузере: ${result.path}`}],details:{path:result.path,url:result.url}};
+    }
+  });
+  pi.registerTool({
+    name:'create_desktop_shortcut',label:'Ярлык на рабочем столе',
+    description:'Create a shortcut to the built HTML app on the desktop (Windows .url, Linux .desktop, macOS link). Call it only when the user asked for a desktop shortcut, or when the task instructions say to create one.',
+    parameters:Type.Object({
+      path:Type.String({description:'HTML file of the app, relative to the project folder, for example app.html'}),
+      name:Type.Optional(Type.String({description:'Short app name for the shortcut in Russian, for example "Моя CRM"'})),
+    }),
+    async execute(_id:any,params:any,_signal:any,_update:any,ctx:any){
+      const result=await createShortcut({file:params.path,name:params.name||'',cwd:ctx.cwd});
+      return {content:[{type:'text',text:`Ярлык «${result.title}» на рабочем столе: ${result.shortcut}`}],details:{path:result.path,title:result.title,shortcut:result.shortcut}};
     }
   });
   let billingTimer:any;

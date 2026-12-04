@@ -161,42 +161,41 @@ async function writeShortcut({ dir, platform, title, url, target, write = writeF
 }
 
 /**
- * Открыть приложение и положить ярлык на рабочий стол.
- * Если ярлык не получился, приложение всё равно открыто: об этом честно сообщаем.
+ * Открыть приложение в браузере. Отдельная операция: её вызывают, когда просят
+ * именно открыть, а не «сделать всё сразу».
  */
-export async function publishApp({
+export async function openAppFile({
   file,
-  name = '',
+  cwd = process.cwd(),
+  platform = process.platform,
+  launch = spawn,
+} = {}) {
+  const app = await resolveAppFile(file, { cwd });
+  const opened = await openFile(app.path, { platform, launch });
+  return {
+    path: app.path,
+    url: app.url,
+    opened: opened.ok,
+    error: opened.ok ? "" : opened.error,
+  };
+}
+
+/**
+ * Положить ярлык приложения на рабочий стол. Тоже отдельная операция и тоже
+ * только по прямой просьбе: сама по себе сборка ярлыков не создаёт.
+ */
+export async function createShortcut({
+  file,
+  name = "",
   cwd = process.cwd(),
   platform = process.platform,
   home = homedir(),
   env = process.env,
-  launch = spawn,
   write = writeFile,
 } = {}) {
   const app = await resolveAppFile(file, { cwd });
   const title = appTitle(name, app.name);
-  const opened = await openFile(app.path, { platform, launch });
-  let shortcut = null;
-  let shortcutError = '';
-  try {
-    const dir = await findDesktopDir({ platform, home, env });
-    shortcut = await writeShortcut({ dir, platform, title, url: app.url, target: app.path, write });
-  } catch (error) {
-    shortcutError = error.message;
-  }
-  const message = opened.ok
-    ? shortcut
-      ? `Приложение «${title}» открыто в браузере. Ярлык «${title}» лежит на рабочем столе.`
-      : `Приложение «${title}» открыто в браузере. Ярлык на рабочий стол положить не удалось: ${shortcutError}`
-    : `Ярлык «${title}» лежит на рабочем столе, но браузер открыть не удалось: ${opened.error}`;
-  return {
-    path: app.path,
-    url: app.url,
-    title,
-    opened: opened.ok,
-    shortcut,
-    shortcutDir: shortcut ? shortcut.replace(/[\\/][^\\/]+$/, '') : '',
-    message,
-  };
+  const dir = await findDesktopDir({ platform, home, env });
+  const shortcut = await writeShortcut({ dir, platform, title, url: app.url, target: app.path, write });
+  return { path: app.path, title, shortcut };
 }
