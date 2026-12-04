@@ -13,7 +13,7 @@ TASK_PROVIDER="${PI_PROVIDER_NAME:-router}"
 TASK_DEFAULT_MODEL="${PI_DEFAULT_MODEL:-}"
 TASK_CONFIG_DIR="${PI_CODING_AGENT_DIR:-}"
 unset PI_API_KEY PI_BASE_URL PI_PROVIDER_NAME PI_DEFAULT_MODEL
-TASK_SOURCE="https://raw.githubusercontent.com/slavamirniy/pi-router-extension/30e44b77a77c3f914b4dc2fcf59a8a823782f4ed"
+TASK_SOURCE="https://raw.githubusercontent.com/slavamirniy/pi-router-extension/bdc10c2966b46737cbf0819f2f6495ceda220afd"
 [[ -n "$TASK_BASE_URL" ]] || { echo 'Set PI_BASE_URL to your API address, including /v1.' >&2; exit 1; }
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -245,7 +245,7 @@ installer/autoupdate/index.ts 80da32f295a23886f76b0ac0d2fd25c2662ce47ceca520bb86
 installer/autoupdate/update.mjs 7dc23c9ade8a379debe873aa230ae6890253ab90a29983f1f3640e73d17843ab
 installer/autoupdate/worker.mjs 069e1ca196a040236a6f77446058c0ceb0581d1677c546e179432c87ecc5bb44
 installer/autoupdate/trust.mjs 3e5956795d64574ae1065dc3fe03788e7a750e28ebb0e9e9681f621ddf450417
-installer/pi-friendly/bundle.json 257a78477ba06f8a2008a8e46b1c3c4df3ddf2a5b1be8d80cde94cb3d500c3eb
+installer/pi-friendly/bundle.json 4479e53818f6b3fada820c58bab3de53a7b5fd980864d4b446c651df84736206
 installer/pi-friendly/LICENSE 7619509f890e5995b858f525a59dad4346b788c598db54b6ad8f4e51cda7c1bd
 installer/pi-friendly/activity.mjs 753079e60811b8d61986db4da0a973ea91ea2e6b446095656a1e9650bd345821
 installer/pi-friendly/billing-panel.mjs 626d873c355d466d45c33b190dabaeeae5c5dd7153195421336c292f7019abda
@@ -269,7 +269,7 @@ installer/pi-friendly/menu.mjs 9ca8cadc393640c5b8982db2348ed6afa188875d02b8e8fb9
 installer/pi-friendly/model-picker.mjs b1780b708aea29663432a48b89401530e60b9016dc09a1227f960d65d586c689
 installer/pi-friendly/model-preference.mjs 91ab8ecfa8c38ab0dc103fadd60de50993d435ebb77a38408a5eb5a220cfd2af
 installer/pi-friendly/mouse.mjs 4f5c6433c8a8cd97020364a0777e650edb8552b4a8f5fd8ad0c51d1651e258e0
-installer/pi-friendly/package.json f9fc807401164ed281f5abec37176f4909b3c927fd6e0869cdea919be1725b25
+installer/pi-friendly/package.json c6f32feb0c54894bc73a260c8ab044c7a321ae2b7ff715c6763d190bbe2cc547
 installer/pi-friendly/project-form.mjs 990d61dab347a589bfe9c6bdd5f066c082b1d02f1b1487f92d4e41df573bc6c0
 installer/pi-friendly/projects.mjs 9f005f4662b9102ba536e58b1cdd35c78c1cc0121cb0465f1de83008f7a18394
 installer/pi-friendly/prompts.mjs 90fc5fcf11971215a7edb395bfa47d2dd5f53b5bdd43b4614ce794bb4be3b932
@@ -316,9 +316,9 @@ installer/pi-friendly/web/fonts/geist-cyrillic.woff2 6894439694946a589d157ece003
 installer/pi-friendly/web/fonts/geist-latin.woff2 19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1
 installer/pi-friendly/web/fonts/geist-mono-cyrillic.woff2 4866787fc952dbdbd591d6923d67bc21c2d894b93f34ab69d0cdf25d47bfb2df
 installer/pi-friendly/web/fonts/geist-mono-latin.woff2 684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc
-installer/pi-friendly/web/index.html 63fa7b55db9593d5d0e4d311334c8f33c899fd6a814010fc5dab41667346b8e2
+installer/pi-friendly/web/index.html 457579858378fa48a65fc1b59a81b6348dd6603f4a8064467ce9d217f9aa4b8f
 installer/pi-friendly/web/message-versions.js b6648f6b4ba3968a4d0df0ba06ba27135581cbfbaf4d828c1299fdf6b4f1a7fa
-installer/pi-friendly/web/onboarding.js 254db3fc30a11a6b8fd125c872018fb1c44797a575708e2211991955671460bb
+installer/pi-friendly/web/onboarding.js e3c46fb8b96bff6ee323e82146a681274a96d9f6c11bcd6e57df16c2ae57421c
 installer/pi-friendly/web/sounds/done.mp3 cfe22294469460f0cef050cbf533c8f66074cc8e63982d7ec0bbb3d2f7b57ab4
 installer/pi-friendly/web/templates.css dbef9d07be3717893d9b202df49538d720b742ad5ba4614421d1d5b6a67f57d7
 installer/pi-friendly/web/templates.js 2dedca89fff55f217f915b89ad3d5a9a3bf9417280bf679e0aa4fbc49357caa9
