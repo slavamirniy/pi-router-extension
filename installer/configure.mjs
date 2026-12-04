@@ -81,7 +81,16 @@ export async function configure(options, dependencies={}) {
   models.providers[provider]={...template,apiKey:key,models:discovered};
   let selected=discovered.some(m=>m.id===options.defaultModel)?options.defaultModel:undefined;
   const preferredModelUnavailable=!!options.defaultModel&&!selected;
-  selected??=settings.defaultProvider===provider&&discovered.some(m=>m.id===settings.defaultModel)?settings.defaultModel:discovered.find(m=>/^kimi[-_.]?k3$/i.test(m.id.split('/').at(-1)))?.id ?? discovered[0]?.id;
+  // Default model for a fresh install: DeepSeek Flash — быстрый и дешёвый вариант
+  // для сборки приложений. Если его нет в каталоге, берём другой DeepSeek, затем
+  // Kimi K3 и только потом первую модель списка.
+  const byId=(pattern)=>discovered.find(m=>pattern.test(String(m.id).split('/').at(-1)))?.id;
+  const fallback=byId(/^deepseek[-_.]?v?4[-_.]?1[-_.]?flash$/i)
+    ??byId(/^deepseek[-_.]?v?4[-_.]?flash/i)
+    ??byId(/^deepseek/i)
+    ??byId(/^kimi[-_.]?k3$/i)
+    ??discovered[0]?.id;
+  selected??=settings.defaultProvider===provider&&discovered.some(m=>m.id===settings.defaultModel)?settings.defaultModel:fallback;
   settings.defaultProvider=provider;
   if(selected) settings.defaultModel=selected;
   else delete settings.defaultModel;
